@@ -415,6 +415,13 @@
     }
   }
 
+  function sfxHeartbeat(intensity = 0.5) {
+    if (!ctx || !musicOn) return;
+    const g = 0.14 + Math.min(1, Math.max(0, intensity)) * 0.22;
+    playTone('sine', 64, 34, 0.13, g, false, 0.0);
+    playTone('sine', 54, 28, 0.16, g * 0.78, false, 0.19);
+  }
+
   function setCombatHeat(v) { combatHeat = Math.max(0, Math.min(1, v)); }
   function setBossMode(on) { bossMode = !!on; }
 
@@ -423,6 +430,6 @@
     sfxShotgun, sfxChaingun, sfxBFG, sfxReloadBreak, sfxReloadInsert,
     sfxSnowStep, sfxSlide, sfxDash, sfxDoubleJump,
     sfxHit, sfxKill, sfxJackpot, sfxPickup, sfxHurt, sfxFireworkDistant, sfxVictory,
-    sfxMenuMove, sfxMenuSelect, sfxFlashlightToggle, sfxAwakening, sfxGreenCandle
+    sfxMenuMove, sfxMenuSelect, sfxFlashlightToggle, sfxAwakening, sfxGreenCandle, sfxHeartbeat
   };
 })();

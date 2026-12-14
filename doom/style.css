@@ -1016,6 +1016,34 @@ body.theme-alley .hp-bar-fill { background: var(--paper); }
   margin-top: 3px;
 }
 
+/* Low-HP (< 50 HP) Edge Ink-Blood Vignette & Heartbeat Pulse (Center 64% stays 100% clear & readable!) */
+.low-hp-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  opacity: var(--low-hp, 0);
+  background:
+    radial-gradient(ellipse at 50% 50%, transparent 56%, rgba(8, 0, 0, 0.42) 78%, rgba(92, 6, 6, 0.72) 93%, rgba(0, 0, 0, 0.92) 100%);
+  transition: opacity 0.28s ease;
+}
+.low-hp-vignette.is-pulsing {
+  animation: lowHpBeat 1.05s ease-in-out infinite;
+}
+@keyframes lowHpBeat {
+  0%, 100% { transform: scale(1.0); }
+  22% { transform: scale(1.035); }
+  38% { transform: scale(1.008); }
+  52% { transform: scale(1.028); }
+}
+.hud-hp-wrap.is-low .hp-txt strong {
+  color: #ff443a;
+  text-shadow: 0 0 12px rgba(255, 52, 42, 0.65), 1px 1px 0 #000000;
+}
+.hud-hp-wrap.is-low .hp-bar-fill {
+  background: linear-gradient(90deg, #8e0c08, #ff3b30);
+}
+
 .gregor-actions {
   display: flex;
   justify-content: space-between;

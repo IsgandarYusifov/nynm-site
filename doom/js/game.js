@@ -84,6 +84,8 @@ function getTerrainHeight(x, z) {
 // DOM References
 const viewport = document.getElementById('viewport');
 const fxOverlay = document.getElementById('fxOverlay');
+const lowHpVignette = document.getElementById('lowHpVignette');
+const hudHpWrap = document.querySelector('.hud-hp-wrap');
 const speedLines = document.getElementById('speedLines');
 const menuOverlay = document.getElementById('menuOverlay');
 const loadStatus = document.getElementById('loadStatus');
@@ -2373,7 +2375,7 @@ function spawnEnemy(kind, x, z, isBoss = false) {
     dark_wojak: { name: 'DARK WOJAK — THE SHADOW SELF', key: 'proc_dark_wojak', scale: 1.28, hp: 6450, speed: 12.6, ranged: true, dmg: 34, pts: 15000, radius: 1.35, h: 3.1, flank: 0.58, teleDur: 0.24, boltCol: 0xff2820, chaos: true }
   };
   const d = defs[kind] || defs.doomer;
-  const [safeX, safeZ] = findSafeSpawnPos(x, z, d.radius);
+  const [safeX, safeZ] = findSafeSpawnPos(x, z, d.radius, 0, (isBoss || kind === 'sisyphus') ? 4.0 : 12.0);
   x = safeX; z = safeZ;
   const baseTY = getTerrainHeight(x, z);
   const y = getWorldGroundHeight(x, z, baseTY + 2.0);
@@ -2407,6 +2409,7 @@ function spawnEnemy(kind, x, z, isBoss = false) {
   const [patX, patZ] = pickPatrolWaypoint(x, z, d.radius);
   const en = {
     ...d, kind, isBoss, maxHp: d.hp, x, y, z, vx: 0, vz: 0, root, mesh, tintMeshes, lodPhase: (Math.random() * 3) | 0,
+    slotAng: (Math.random() - 0.5) * 1.15,
     homeX: x, homeZ: z, patrolX: patX, patrolZ: patZ, patrolWait: Math.random() * 1.6,
     alerted: isBoss || kind === 'sisyphus' || kind === 'dark_wojak', stuckT: 0, lastX: x, lastZ: z,
     squash: 1.0, squashVel: 0.0, trailT: 0,
@@ -4818,6 +4821,8 @@ function showMenu() {
   if (cinemaOverlay) cinemaOverlay.hidden = true;
   activeDialogue = null;
   state.cutscene = null;
+  if (lowHpVignette) { lowHpVignette.style.setProperty('--low-hp', '0'); lowHpVignette.classList.remove('is-pulsing'); }
+  if (hudHpWrap) hudHpWrap.classList.remove('is-low');
   state.mode = 'menu';
   if (document.pointerLockElement) document.exitPointerLock();
   if (edgeMarker) edgeMarker.hidden = true;
@@ -5419,6 +5424,27 @@ function loop(now) {
   state.realmMode += (state.realmTarget - state.realmMode) * Math.min(1, dt * 1.6);
   inkPass.uniforms.uRealmMode.value = state.realmMode;
 
+  // Low-HP Atmospheric Edge Vignette & Soft Heartbeat (< 50 HP — center stays 100% readable!)
+  if (state.hp > 0 && state.hp < 50) {
+    const lowAmt = Math.min(1, (50 - state.hp) / 38);
+    if (lowHpVignette) {
+      lowHpVignette.style.setProperty('--low-hp', (0.28 + lowAmt * 0.72).toFixed(2));
+      lowHpVignette.classList.add('is-pulsing');
+    }
+    if (hudHpWrap) hudHpWrap.classList.add('is-low');
+    state.lowHpBeatT = (state.lowHpBeatT || 0) - dt;
+    if (state.lowHpBeatT <= 0) {
+      state.lowHpBeatT = 1.18 - lowAmt * 0.36;
+      window.DoomAudio?.sfxHeartbeat?.(lowAmt);
+    }
+  } else {
+    if (lowHpVignette) {
+      lowHpVignette.style.setProperty('--low-hp', '0');
+      lowHpVignette.classList.remove('is-pulsing');
+    }
+    if (hudHpWrap) hudHpWrap.classList.remove('is-low');
+  }
+
   // Passive Ability: 4chan Heart of Pepe (Balanced out-of-combat HP regeneration!)
   if (state.hp > 0 && state.hp < state.maxHp && (state.time - state.lastHurtT) > 5.5 && state.poisonT <= 0) {
     state.hp = Math.min(state.maxHp, state.hp + (state.pepeLevel >= 2 ? 3.8 : 2.2) * simDt);
@@ -5848,20 +5874,28 @@ function loop(now) {
       }
     } else if (e.alerted) {
       e.aiState = 'CHASE';
-      const stopD = (e.kind === 'bobo' && e.phase2) ? 2.6 : (e.ranged ? 12.5 : 2.4);
+      const stopD = (e.kind === 'bobo' && e.phase2) ? 2.6 : (e.ranged ? 12.5 : 2.6);
       let moveX = 0, moveZ = 0;
       if (e.chargeT > 0) e.chargeT -= simDt;
       if (dist > stopD || e.chargeT > 0) {
-        const ang = Math.atan2(dz, dx) + (dist > 6.5 ? e.flank : 0);
+        // Fan out into tactical flanking arcs around Wojak so mobs never clump into a single pile!
+        const flankArc = dist > 5.5 ? (e.flank + (e.slotAng || 0) * 0.45) : (e.slotAng || 0) * 0.25;
+        const ang = Math.atan2(dz, dx) + flankArc;
         const spd = e.chargeT > 0 ? 11.2 : ((e.kind === 'bobo' && e.phase2) ? e.speed * 1.2 : e.speed);
         moveX += Math.cos(ang) * spd; moveZ += Math.sin(ang) * spd;
       }
-      state.enemies.forEach((o) => {
-        if (o === e || !o.alive) return;
-        const sx = e.x - o.x, sz = e.z - o.z, sd = Math.hypot(sx, sz);
-        const sepR = Math.max(3.2, e.radius + o.radius + 0.9);
-        if (sd > 0.01 && sd < sepR) { moveX += (sx / sd) * 5.2; moveZ += (sz / sd) * 5.2; }
-      });
+      for (let oi = 0; oi < state.enemies.length; oi++) {
+        const o = state.enemies[oi];
+        if (o === e || !o.alive) continue;
+        const sx = e.x - o.x, sz = e.z - o.z;
+        const sepR = e.radius + o.radius + 2.4;
+        const d2 = sx * sx + sz * sz;
+        if (d2 > 0.0001 && d2 < sepR * sepR) {
+          const sd = Math.sqrt(d2);
+          const push = (1 - sd / sepR) * 9.5;
+          moveX += (sx / sd) * push; moveZ += (sz / sd) * push;
+        }
+      }
       steerMoveAroundWalls(e, moveX, moveZ, simDt, eRad);
       const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
       e.y = damp(e.y, targetY, 16, simDt);
@@ -5870,7 +5904,7 @@ function loop(now) {
         e.aiState = 'TELEGRAPH'; e.stateT = e.teleDur;
       }
     } else {
-      // Organic District Patrol: mobs roam their own street/plaza instead of clumping toward player!
+      // Organic District Patrol WITH personal-space steering (mobs never merge/clump while roaming!)
       if (e.patrolWait > 0) {
         e.patrolWait -= eSimDt;
         e.aiState = 'IDLE';
@@ -5886,11 +5920,41 @@ function loop(now) {
         } else {
           e.aiState = 'PATROL';
           const pSpd = e.speed * 0.44;
-          steerMoveAroundWalls(e, (pdx / pdist) * pSpd, (pdz / pdist) * pSpd, eSimDt, eRad);
+          let mx = (pdx / pdist) * pSpd, mz = (pdz / pdist) * pSpd;
+          for (let oi = 0; oi < state.enemies.length; oi++) {
+            const o = state.enemies[oi];
+            if (o === e || !o.alive) continue;
+            const sx = e.x - o.x, sz = e.z - o.z;
+            const sepR = e.radius + o.radius + 3.0;
+            const d2 = sx * sx + sz * sz;
+            if (d2 > 0.0001 && d2 < sepR * sepR) {
+              const sd = Math.sqrt(d2);
+              const push = (1 - sd / sepR) * 6.5;
+              mx += (sx / sd) * push; mz += (sz / sd) * push;
+            }
+          }
+          steerMoveAroundWalls(e, mx, mz, eSimDt, eRad);
           e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(pdx, pdz) + Math.PI, 6, eDt);
           const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
           e.y = damp(e.y, targetY, 14, eSimDt);
         }
+      }
+    }
+
+    // Hard Anti-Clump Pushout: guarantees NO two enemies ever clip or stick inside each other!
+    for (let oi = 0; oi < state.enemies.length; oi++) {
+      const o = state.enemies[oi];
+      if (o === e || !o.alive) continue;
+      const sx = e.x - o.x, sz = e.z - o.z;
+      const minSep = e.radius + o.radius + 1.05;
+      const d2 = sx * sx + sz * sz;
+      if (d2 < minSep * minSep) {
+        const sd = Math.sqrt(d2) || 0.01;
+        const overlap = (minSep - sd) * 0.42;
+        const nx = (sd > 0.02 ? sx / sd : Math.cos(e.animT)) * overlap;
+        const nz = (sd > 0.02 ? sz / sd : Math.sin(e.animT)) * overlap;
+        const [rx, rz] = resolveCircleWallSlide(e.x + nx, e.z + nz, e.y + 0.6, eRad);
+        e.x = rx; e.z = rz;
       }
     }
 
