@@ -2759,14 +2759,79 @@ function addSnowDecal(x, y, z, isCrimson = false, size = 1.8) {
   d.position.set(x, y + 0.03, z); levelGroup.add(d); state.decals.push(d);
 }
 
-const shellGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.07, 8);
-const shellMat = new THREE.MeshToonMaterial({ color: 0xded9cb, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
+const shellHullGeo = new THREE.CylinderGeometry(0.020, 0.020, 0.056, 8);
+const shellBrassGeo = new THREE.CylinderGeometry(0.0215, 0.0215, 0.020, 8);
+const shellHullMat = new THREE.MeshToonMaterial({ color: 0xe6e0d2, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
+const shellBrassMat = new THREE.MeshBasicMaterial({ color: 0xc8b272 });
+const shellInkOlMat = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide });
 function ejectPhysicalShell(sideOff = 0) {
-  const m = new THREE.Mesh(shellGeo, shellMat);
+  const g = new THREE.Group();
+  const hull = new THREE.Mesh(shellHullGeo, shellHullMat); hull.position.y = 0.01;
+  const hullOl = new THREE.Mesh(shellHullGeo, shellInkOlMat); hullOl.scale.set(1.18, 1.05, 1.18); hull.add(hullOl);
+  const brass = new THREE.Mesh(shellBrassGeo, shellBrassMat); brass.position.y = -0.024;
+  g.add(hull, brass);
   const rx = Math.cos(state.yaw), rz = -Math.sin(state.yaw), fx = -Math.sin(state.yaw), fz = -Math.cos(state.yaw);
-  m.position.set(state.px + rx * (0.28 + sideOff) + fx * 0.4, state.py + EYE_H - 0.2, state.pz + rz * (0.28 + sideOff) + fz * 0.4);
-  levelGroup.add(m);
-  state.shells.push({ mesh: m, vx: rx * (1.8 + Math.random() * 1.4) - fx * 1.4, vy: 2.6 + Math.random(), vz: rz * (1.8 + Math.random() * 1.4) - fz * 1.4, life: 6.0 });
+  g.position.set(state.px + rx * (0.28 + sideOff) + fx * 0.4, state.py + EYE_H - 0.2, state.pz + rz * (0.28 + sideOff) + fz * 0.4);
+  levelGroup.add(g);
+  state.shells.push({ mesh: g, vx: rx * (1.8 + Math.random() * 1.4) - fx * 1.4, vy: 2.6 + Math.random(), vz: rz * (1.8 + Math.random() * 1.4) - fz * 1.4, life: 6.0 });
+}
+
+// =========================================================================
+// LOVECRAFTIAN HORROR-COMIC 3D PROJECTILE BOLTS & PLAYER BULLET TRACERS
+// Shared geometries & materials (ZERO ping-pong spheres, ZERO GC churn!)
+// =========================================================================
+const projHeadGeo = new THREE.ConeGeometry(0.18, 0.82, 5); projHeadGeo.rotateX(Math.PI * 0.5);
+const projTailGeo = new THREE.ConeGeometry(0.13, 1.35, 5); projTailGeo.rotateX(-Math.PI * 0.5);
+const projFinGeo = new THREE.BoxGeometry(0.46, 0.04, 0.58);
+const projCoreWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf4f0e4 });
+const projCoreRedMat = new THREE.MeshBasicMaterial({ color: 0xff2820 });
+const projTailWhiteMat = new THREE.MeshBasicMaterial({ color: 0xd8d2c4, transparent: true, opacity: 0.72 });
+const projTailRedMat = new THREE.MeshBasicMaterial({ color: 0xd81e18, transparent: true, opacity: 0.78 });
+const projInkMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+const projOlMat = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide });
+
+function createComicProjectileMesh(isCrimson = false, isBoss = false) {
+  const root = new THREE.Group();
+  const spin = new THREE.Group();
+  spin.name = 'Spin';
+  const sc = isBoss ? 1.38 : 1.02;
+
+  // Razor-sharp spearhead core + heavy hand-inked pitch-black outline
+  const head = new THREE.Mesh(projHeadGeo, isCrimson ? projCoreRedMat : projCoreWhiteMat);
+  head.position.z = 0.28;
+  const headOl = new THREE.Mesh(projHeadGeo, projOlMat);
+  headOl.scale.set(1.26, 1.12, 1.26);
+  head.add(headOl);
+  spin.add(head);
+
+  // Crossed pitch-black comic ink fins flaring backward
+  const fin1 = new THREE.Mesh(projFinGeo, projInkMat);
+  fin1.position.z = -0.18;
+  const fin2 = new THREE.Mesh(projFinGeo, projInkMat);
+  fin2.position.z = -0.18; fin2.rotation.z = Math.PI * 0.5;
+  spin.add(fin1, fin2);
+
+  // Tapered ink-streak energy tail behind the spearhead
+  const tail = new THREE.Mesh(projTailGeo, isCrimson ? projTailRedMat : projTailWhiteMat);
+  tail.position.z = -0.78;
+  spin.add(tail);
+
+  spin.scale.setScalar(sc);
+  root.add(spin);
+  return root;
+}
+
+// Fast graphic-novel bullet tracer streak from muzzle -> target/distance (visual polish ONLY!)
+function spawnBulletTracer(startPos, endPos, isRevolver = false) {
+  const geo = new THREE.BufferGeometry().setFromPoints([startPos, endPos]);
+  const mat = new THREE.LineBasicMaterial({
+    color: isRevolver ? 0xfff6dc : 0xeae5d6,
+    transparent: true,
+    opacity: isRevolver ? 0.92 : 0.68
+  });
+  const line = new THREE.Line(geo, mat);
+  levelGroup.add(line);
+  state.lightningArcs.push({ line, geo, mat, life: isRevolver ? 0.11 : 0.08, maxLife: isRevolver ? 0.11 : 0.08 });
 }
 
 function spawnBossShockwave(x, y, z) {
@@ -4211,6 +4276,20 @@ function fireCurrentWeapon() {
     } else if (bestKind === 'enemy') {
       damageEnemy(bestTarget, w === 0 ? (bestDist < 12 ? 19 : 13) : 54, false);
     }
+
+    // Crisp comic-ink bullet tracer streak from muzzle to impact (3 streaks for shotgun fan, 1 for .44 revolver)
+    if (w === 1 || p % 3 === 0) {
+      const mDist = bestTarget ? bestDist : 38;
+      const rx = Math.cos(state.yaw), rz = -Math.sin(state.yaw);
+      const pStart = new THREE.Vector3(state.px + rx * 0.22 + dirX * 0.9, state.smoothPy + EYE_H - 0.18, state.pz + rz * 0.22 + dirZ * 0.9);
+      const pitchSin = Math.sin(state.pitch);
+      const pEnd = new THREE.Vector3(
+        state.px + dirX * mDist,
+        bestTarget ? (bestTarget.y + (bestTarget.h ? bestTarget.h * 0.55 : 2.0)) : (state.smoothPy + EYE_H + pitchSin * mDist),
+        state.pz + dirZ * mDist
+      );
+      spawnBulletTracer(pStart, pEnd, w === 1);
+    }
   }
 
   if (state.clips[w] === 0) setTimeout(() => { if (state.mode === 'playing' && state.wpn === w) startReload(); }, 200);
@@ -5557,9 +5636,16 @@ function loop(now) {
             : (e.kind === 'acolyte' ? [-0.11, 0.11] : [0]);
           shots.forEach((off) => {
             const a = baseAng + off;
-            const bm = new THREE.Mesh(new THREE.SphereGeometry(e.isBoss ? 0.32 : 0.24, 10, 8), new THREE.MeshBasicMaterial({ color: e.boltCol }));
-            bm.position.set(e.x, e.y + e.h * 0.56, e.z); levelGroup.add(bm);
-            state.projectiles.push({ mesh: bm, vx: Math.cos(a) * bSpd, vy: ((state.py + 1.1) - (e.y + e.h * 0.56)) / Math.max(3, dist) * bSpd, vz: Math.sin(a) * bSpd, dmg: e.dmg, life: 4.5 });
+            const isCrim = e.kind === 'bobo' || e.kind === 'dark_wojak' || e.boltCol === 0xff2820;
+            const bm = createComicProjectileMesh(isCrim, e.isBoss);
+            const sx = e.x, sy = e.y + e.h * 0.56, sz = e.z;
+            const vx = Math.cos(a) * bSpd;
+            const vy = ((state.py + 1.1) - sy) / Math.max(3, dist) * bSpd;
+            const vz = Math.sin(a) * bSpd;
+            bm.position.set(sx, sy, sz);
+            bm.lookAt(sx + vx, sy + vy, sz + vz);
+            levelGroup.add(bm);
+            state.projectiles.push({ mesh: bm, spin: bm.getObjectByName('Spin'), vx, vy, vz, dmg: e.dmg, life: 4.5, isCrim, trailT: 0 });
           });
           if (e.isBoss) e.slamCycle += 1;
         }
@@ -5815,9 +5901,15 @@ function loop(now) {
     const pr = state.projectiles[i];
     pr.life -= simDt;
     pr.mesh.position.x += pr.vx * simDt; pr.mesh.position.y += pr.vy * simDt; pr.mesh.position.z += pr.vz * simDt;
+    if (pr.spin) pr.spin.rotation.z += simDt * 18;
+    pr.trailT = (pr.trailT || 0) - simDt;
+    if (pr.trailT <= 0) {
+      pr.trailT = 0.055;
+      spawnMotionTrail(pr.mesh.position.x, pr.mesh.position.y, pr.mesh.position.z, 0.22, 0.22, 0.22, pr.isCrim ? 0xc41814 : 0x161614, 0.16);
+    }
     let hitWall = isBlocked(pr.mesh.position.x, pr.mesh.position.z, pr.mesh.position.y, 0.28);
     let dead = pr.life <= 0 || hitWall;
-    if (hitWall) spawnInkBurst(pr.mesh.position.x, pr.mesh.position.y, pr.mesh.position.z, 0xebe6d8, 4, 4.5);
+    if (hitWall) spawnInkBurst(pr.mesh.position.x, pr.mesh.position.y, pr.mesh.position.z, pr.isCrim ? 0xff2820 : 0xebe6d8, 5, 5.2);
     if (!dead && Math.hypot(state.px - pr.mesh.position.x, state.pz - pr.mesh.position.z) < 0.95 && Math.abs((state.py + 1.1) - pr.mesh.position.y) < 1.4) {
       hurtPlayer(pr.dmg); dead = true;
     }
