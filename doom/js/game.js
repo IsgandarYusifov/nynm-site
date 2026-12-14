@@ -16,8 +16,8 @@ import { ComicDialogueRenderer } from './comicDialogue.js?v=24';
 const EYE_H = 2.15;
 const WORLD_HALF = 134;
 const MAX_HP = 200; // Doubled Wojak Max HP (2.0x!)
-const GREEN_CANDLE_BASE_DMG = 90;         // Effective 252 dmg while Awakened (2.8x); +3 flat per kill -> +63 (+70% exact!)
-const GREEN_CANDLE_TARGET_BONUS = 63;     // +70% above 90 base (21 valley mob kills x +3 flat!)
+const GREEN_CANDLE_BASE_DMG = 90;         // Effective 252 dmg while Awakened (2.8x); +6 flat per kill -> +63 (+70% exact!)
+const GREEN_CANDLE_TARGET_BONUS = 63;     // +70% above 90 base (11 valley mob kills x +6 flat!)
 const BEST_KEY = 'nynm_openworld_v10_best';
 // Strictly detect phones/tablets ONLY (NEVER treat Windows touchscreen laptops as touch-only!)
 const IS_COARSE_ONLY = Boolean(window.matchMedia?.('(pointer: coarse) and (hover: none)').matches);
@@ -2017,29 +2017,27 @@ function buildOpenWorldCity() {
   rebuildColliderGrid();
 
   // =========================================================================
-  // BALANCED VALLEY POPULATION (36 WELL-SPACED MOBS ACROSS ALL 5 OUTER DISTRICTS!)
-  // Wide safe buffer (>= 42m) around Central Plaza & Gregor — localized tense skirmishes, zero swarming!
+  // SMOOTH EXPLORATION VALLEY POPULATION (16 WELL-SPACED MOBS — 55% FEWER AMBIENT MOBS!)
+  // Wide safe radius (>= 50m) around Central Plaza & Gregor — peaceful exploration, zero swarming!
   // CRITICAL: Sisyphus is NOT on the map by default — spawns ONLY when Gregor triggers Quest 1 or Quest 3!
   // =========================================================================
-  // 12 Ouroboros Wheel-Serpents widely spaced across outer avenues, ridges & trenches
-  [[-50, -14], [50, 14], [-16, -52], [16, -52], [-72, 16], [72, -18],
-   [-18, 56], [18, 62], [-96, -18], [96, 18], [-18, -82], [18, -82]].forEach(([x, z]) => {
+  // 5 Ouroboros Wheel-Serpents widely spaced across outer districts
+  [[-56, -14], [56, 14], [-18, -58], [18, 60], [-88, 18]].forEach(([x, z]) => {
     spawnEnemy('ouroboros', x, z);
   });
 
-  // 10 Hollow Doomers patrolling outer side streets & hillsides
-  [[-60, -18], [-90, 14], [60, 18], [90, -16], [-20, 48], [22, -68],
-   [-112, 6], [112, -6], [-18, 82], [18, 82]].forEach(([x, z]) => {
+  // 4 Hollow Doomers patrolling outer side alleys & hillsides
+  [[-68, -18], [68, 18], [-104, 10], [104, -12]].forEach(([x, z]) => {
     spawnEnemy('doomer', x, z);
   });
 
-  // 7 Bear Acolytes holding ridges & far approaches
-  [[-16, -74], [16, -74], [-104, -14], [106, 14], [0, 72], [-64, 10], [64, -10]].forEach(([x, z]) => {
+  // 3 Bear Acolytes holding far ridges & northern/southern approaches
+  [[-18, -78], [18, -78], [0, 76]].forEach(([x, z]) => {
     spawnEnemy('acolyte', x, z);
   });
 
-  // 5 Liquidation Bears guarding deep outer yards & sunken trench
-  [[-84, -10], [86, 8], [-18, 100], [18, 100], [0, -106]].forEach(([x, z]) => {
+  // 2 Liquidation Bears guarding deep outer yards
+  [[-86, -10], [18, 102]].forEach(([x, z]) => {
     spawnEnemy('bear', x, z);
   });
 
@@ -2364,10 +2362,10 @@ function pickPatrolWaypoint(homeX, homeZ, rad = 1.2) {
 
 function spawnEnemy(kind, x, z, isBoss = false) {
   const defs = {
-    doomer:     { name: 'HOLLOW DOOMER', key: 'mob_doomer', scale: 1.12, hp: 208, speed: 7.0, ranged: false, dmg: 22, pts: 240, radius: 0.95, h: 2.3, flank: (Math.random() < 0.5 ? -0.55 : 0.55), teleDur: 0.18, boltCol: 0xebe6d8 },
-    acolyte:    { name: 'BEAR ACOLYTE', key: 'mob_acolyte', scale: 1.10, hp: 296, speed: 5.0, ranged: true, dmg: 24, pts: 380, radius: 1.05, h: 2.8, flank: (Math.random() < 0.5 ? -0.32 : 0.32), teleDur: 0.28, boltCol: 0xebe6d8, chaos: true },
-    bear:       { name: 'LIQUIDATION BEAR', key: 'mob_bear', scale: 1.16, hp: 496, speed: 6.4, ranged: false, dmg: 35, pts: 520, radius: 1.32, h: 3.1, flank: 0.18, teleDur: 0.24, boltCol: 0xebe6d8, chaos: true },
-    ouroboros:  { name: 'OUROBOROS', key: 'mob_ouroboros', scale: 1.10, hp: 248, speed: 9.2, ranged: false, dmg: 26, pts: 340, radius: 1.18, h: 2.3, flank: 0, teleDur: 0.14, boltCol: 0xebe6d8, chaos: true },
+    doomer:     { name: 'HOLLOW DOOMER', key: 'mob_doomer', scale: 1.12, hp: 115, speed: 6.4, ranged: false, dmg: 13, pts: 240, radius: 0.95, h: 2.3, flank: (Math.random() < 0.5 ? -0.55 : 0.55), teleDur: 0.22, boltCol: 0xebe6d8 },
+    acolyte:    { name: 'BEAR ACOLYTE', key: 'mob_acolyte', scale: 1.10, hp: 160, speed: 4.6, ranged: true, dmg: 14, pts: 380, radius: 1.05, h: 2.8, flank: (Math.random() < 0.5 ? -0.32 : 0.32), teleDur: 0.32, boltCol: 0xebe6d8, chaos: true },
+    bear:       { name: 'LIQUIDATION BEAR', key: 'mob_bear', scale: 1.16, hp: 270, speed: 5.8, ranged: false, dmg: 21, pts: 520, radius: 1.32, h: 3.1, flank: 0.18, teleDur: 0.28, boltCol: 0xebe6d8, chaos: true },
+    ouroboros:  { name: 'OUROBOROS', key: 'mob_ouroboros', scale: 1.10, hp: 135, speed: 7.3, ranged: false, dmg: 15, pts: 340, radius: 1.18, h: 2.3, flank: 0, teleDur: 0.18, boltCol: 0xebe6d8, chaos: true },
     sisyphus:   { name: 'SISYPHUS', key: 'mob_sisyphus', scale: 1.24, hp: 2280, speed: 5.6, ranged: false, dmg: 30, pts: 1800, radius: 1.85, h: 3.3, flank: 0, teleDur: 0.28, boltCol: 0xebe6d8, miniBoss: true },
     fud_golem:  { name: 'FUD-GOLEM', key: 'boss_fud_golem', scale: 1.26, hp: 1472, speed: 4.1, ranged: true, dmg: 38, pts: 2000, radius: 2.0, h: 4.4, flank: 0, teleDur: 0.34, boltCol: 0xebe6d8, chaos: true, miniBoss: true },
     liquidator: { name: 'THE LIQUIDATOR', key: 'boss_liquidator', scale: 1.18, hp: 1184, speed: 8.4, ranged: false, dmg: 38, pts: 2000, radius: 1.38, h: 3.5, flank: 0.52, teleDur: 0.18, boltCol: 0xebe6d8, chaos: true, miniBoss: true },
@@ -4049,7 +4047,7 @@ function openGregorDialogue() {
     startStepDialogue({
       stageTag: 'POST-GAME EXPANSION // STEP 1',
       title: 'TAMING THE GREEN CANDLE',
-      preview: '<b>Objective:</b> Defeat valley mobs to increase <b>Green Candle</b> damage (+0% / +70%). Each kill grants <b>+3 flat damage</b> permanently.',
+      preview: '<b>Objective:</b> Defeat valley mobs to increase <b>Green Candle</b> damage (+0% / +70%). Each kill grants <b>+6 flat damage</b> permanently.',
       steps: [
         { speaker: 'GREGOR // THE BED BUG', text: '"You carry Pepe\'s true legacy now, Wojak, and you have unlocked the <b>Green Candle</b> ability. However, raw power without mastery is dangerous. Go out into the valley and defeat random mobs to channel the 4chan Heart—empower your Green Candle damage by <b>+70%</b> before you depart!"' }
       ],
@@ -4517,12 +4515,12 @@ function damageEnemy(enemy, dmg, bypassShield = false, isNagaFang = false) {
     if (enemy.isBoss || enemy.miniBoss) popKillText(`${enemy.name} SLAIN`);
     if (!enemy.isBoss && Math.random() < 0.34) spawnPickup('ammo', enemy.x, enemy.y, enemy.z);
 
-    // Post-Game Training Quest ("Taming the Green Candle"): +3 flat damage per random mob killed up to +70%!
+    // Post-Game Training Quest ("Taming the Green Candle"): +6 flat damage per mob kill (fast smooth +70% progression with lower mob density!)
     if (state.questStage === 8 && !enemy.isBoss && !enemy.miniBoss && state.greenCandleBonus < GREEN_CANDLE_TARGET_BONUS) {
-      state.greenCandleBonus = Math.min(GREEN_CANDLE_TARGET_BONUS, state.greenCandleBonus + 3);
+      state.greenCandleBonus = Math.min(GREEN_CANDLE_TARGET_BONUS, state.greenCandleBonus + 6);
       const pct = Math.min(70, Math.round((state.greenCandleBonus / GREEN_CANDLE_BASE_DMG) * 100));
       spawnPixelHearts(enemy.x, enemy.y + 1.4, enemy.z, 3, 0x36ff80);
-      popKillText(`GREEN CANDLE +3 DMG (+${pct}% / +70%)`);
+      popKillText(`GREEN CANDLE +6 DMG (+${pct}% / +70%)`);
       if (state.greenCandleBonus >= GREEN_CANDLE_TARGET_BONUS) {
         window.DoomAudio?.sfxJackpot();
         showAlert('GREEN CANDLE EMPOWERED (+70%) — RETURN TO GREGOR [?]');
@@ -4532,17 +4530,17 @@ function damageEnemy(enemy, dmg, bypassShield = false, isNagaFang = false) {
 
     if (enemy.kind === 'ouroboros') {
       state.ouroKilled += 1;
-      // Drop Naga Fang weapon/artifact from Ouroboros (40% drop or guaranteed by 3rd kill!)
-      if (!state.hasNagaFang && (state.ouroKilled >= 3 || Math.random() < 0.40)) {
+      // Drop Naga Fang weapon/artifact from Ouroboros (50% drop or guaranteed by 2nd kill!)
+      if (!state.hasNagaFang && (state.ouroKilled >= 2 || Math.random() < 0.50)) {
         state.hasNagaFang = true;
         window.DoomAudio?.sfxJackpot();
-        showAlert('DROPPED: NAGA FANG [3] — 20% SPIN-STUN ON HIT!');
+        showAlert('DROPPED: NAGA FANG [3] — 20% VENOM STUN ON HIT!');
       }
-      // Quest 2 Drop: Naga Eye Shards (0/10 -> 10/10)!
+      // Quest 2 Drop: +2 Naga Eye Shards per Ouroboros kill so player never waits around with lower density!
       if (state.questStage === 2 && state.nagaShards < 10) {
-        state.nagaShards += 1;
+        state.nagaShards = Math.min(10, state.nagaShards + 2);
         window.DoomAudio?.sfxPickup();
-        popKillText(`NAGA EYE SHARD (${state.nagaShards}/10)`);
+        popKillText(`+2 NAGA EYE SHARDS (${state.nagaShards}/10)`);
         if (state.nagaShards >= 10) {
           window.DoomAudio?.sfxJackpot();
           showAlert('ALL 10 NAGA EYE SHARDS COLLECTED — RETURN TO GREGOR [G]');
@@ -5336,14 +5334,14 @@ function loop(now) {
     return [chosen.x + (Math.random() - 0.5) * 6, chosen.z + (Math.random() - 0.5) * 6];
   };
 
-  // Quest 2 Ouroboros Respawner (balanced: 10 desktop / 7 mobile, >= 46m from Wojak!)
+  // Quest 2 Ouroboros Respawner (reliable 6 desktop / 5 mobile spawns at >= 44m, drops +2 shards each!)
   if (state.questStage === 2 && state.nagaShards < 10) {
     const liveOuro = state.enemies.filter((en) => en.alive && en.kind === 'ouroboros').length;
-    if (liveOuro < (IS_MOBILE ? 7 : 10)) {
+    if (liveOuro < (IS_MOBILE ? 5 : 6)) {
       state.ouroRespawnT += simDt;
-      if (state.ouroRespawnT >= (IS_MOBILE ? 5.0 : 4.2)) {
+      if (state.ouroRespawnT >= 5.5) {
         state.ouroRespawnT = 0;
-        const spot = pickDistributedNode(46, 122, 16);
+        const spot = pickDistributedNode(44, 120, 20);
         if (spot) {
           spawnEnemy('ouroboros', spot[0], spot[1]);
           state.totalEnemies = state.enemies.length;
@@ -5352,13 +5350,16 @@ function loop(now) {
     }
   }
 
-  // Balanced Ambient District Respawner (30 desktop / 20 mobile patrolling mobs, >= 48m away!)
+  // Reduced Ambient District Respawner (55% lower cap: 13 desktop / 9 mobile, 10.5s cooldown, >= 56m away!)
+  // During Stage 8 Green Candle training, ticks faster (6.0s) so the player never waits for targets!
   const liveAmbient = state.enemies.filter((en) => en.alive && !en.isBoss && !en.miniBoss).length;
-  if (liveAmbient < (IS_MOBILE ? 20 : 30)) {
+  const ambCap = state.questStage === 8 ? (IS_MOBILE ? 12 : 16) : (IS_MOBILE ? 9 : 13);
+  const ambCD = state.questStage === 8 ? 6.0 : (IS_MOBILE ? 12.0 : 10.5);
+  if (liveAmbient < ambCap) {
     state.ambientRespawnT += simDt;
-    if (state.ambientRespawnT >= (IS_MOBILE ? 5.5 : 4.5)) {
+    if (state.ambientRespawnT >= ambCD) {
       state.ambientRespawnT = 0;
-      const spot = pickDistributedNode(48, 124, 18);
+      const spot = pickDistributedNode(56, 126, 22);
       if (spot) {
         const pool = ['doomer', 'ouroboros', 'acolyte', 'bear', 'doomer', 'ouroboros'];
         const kind = pool[Math.floor(Math.random() * pool.length)];
@@ -5449,10 +5450,10 @@ function loop(now) {
   if (state.hp > 0 && state.hp < state.maxHp && (state.time - state.lastHurtT) > 5.5 && state.poisonT <= 0) {
     state.hp = Math.min(state.maxHp, state.hp + (state.pepeLevel >= 2 ? 3.8 : 2.2) * simDt);
   }
-  // Ouroboros Venom Poison DoT (Lethal!)
+  // Ouroboros Venom Poison DoT (-42% softer so venom is threatening without shredding HP!)
   if (state.poisonT > 0) {
     state.poisonT = Math.max(0, state.poisonT - dt);
-    hurtPlayer(4.8 * dt, true);
+    hurtPlayer(2.8 * dt, true);
   }
   // Animate Gregor the Bed Bug waving his beetle legs & show [E] interact prompt when near!
   if (state.gregorNpc) {
@@ -5676,10 +5677,12 @@ function loop(now) {
       return;
     }
 
-    // Territory Aggro & Leash: localized skirmishes (28m LOS / 13m proximity) so you never pull a whole block at once!
-    const sees = dist < 28 && hasLOS(e.x, e.z, state.px, state.pz);
-    if (sees || dist < 13 || e.isBoss || e.kind === 'sisyphus') e.alerted = true;
-    else if (!e.isBoss && !e.miniBoss && dist > 56) e.alerted = false;
+    // Territory Aggro & Leash: shrunk detection radius (20m Ouroboros / 22m standard) for smoother exploration & kiting!
+    const losR = e.kind === 'ouroboros' ? 20 : (e.isBoss || e.miniBoss ? 34 : 22);
+    const proxR = e.kind === 'ouroboros' ? 9 : 10;
+    const sees = dist < losR && hasLOS(e.x, e.z, state.px, state.pz);
+    if (sees || dist < proxR || e.isBoss || e.kind === 'sisyphus') e.alerted = true;
+    else if (!e.isBoss && !e.miniBoss && dist > 46) e.alerted = false;
     if (e.alerted && dist < 44) activeEnemies += 1;
 
     if (e.alerted) e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(dx, dz) + Math.PI, 12, dt);
@@ -5758,7 +5761,7 @@ function loop(now) {
           let hitDmg = e.dmg;
           if (e.kind === 'liquidator' && state.hp < state.maxHp * 0.45) { hitDmg = Math.round(e.dmg * 2.0); popKillText('LIQUIDATED x2'); }
           hurtPlayer(hitDmg);
-          if (e.kind === 'ouroboros') { state.poisonT = 6.0; popKillText('VENOM BITE'); }
+          if (e.kind === 'ouroboros') { state.poisonT = 4.5; popKillText('VENOM BITE'); }
         } else if (e.ranged && sees) {
           const bSpd = e.isBoss ? 18.5 : 14.5;
           const baseAng = Math.atan2(dz, dx);
