@@ -4149,7 +4149,8 @@ function fireCurrentWeapon() {
       if (!en.alive) return;
       const dx = en.x - state.px, dz = en.z - state.pz, d = Math.hypot(dx, dz);
       if (d < 4.4 && (dx * fx + dz * fz) / Math.max(0.01, d) > 0.28) {
-        damageEnemy(en, 56, true);
+        spawnMotionTrail(en.x, en.y + 1.3, en.z, 1.35, 0.28, 1.35, 0x22f068, 0.20);
+        damageEnemy(en, 56, true, true);
       }
     });
     return;
@@ -4230,7 +4231,7 @@ function damageAnchor(an, dmg) {
   }
 }
 
-function damageEnemy(enemy, dmg, bypassShield = false) {
+function damageEnemy(enemy, dmg, bypassShield = false, isNagaFang = false) {
   if (!enemy.alive) return;
   // Passive: 4chan Heart of Pepe bonus damage + MASSIVE Awakening Boost!
   if (state.awakened) {
@@ -4278,8 +4279,8 @@ function damageEnemy(enemy, dmg, bypassShield = false) {
   });
   if (!enemy.isBoss && !enemy.miniBoss && Math.random() < 0.22) { enemy.aiState = 'STAGGER'; enemy.stateT = 0.22; }
 
-  // Special Skill: NAGA FANG — 20% chance on hit to slow enemy & spin uncontrollably in place!
-  if (state.hasNagaFang && enemy.spinStunT <= 0 && Math.random() < 0.20) {
+  // Special Skill: NAGA FANG — 20% chance strictly on Naga Fang ([3]) hits to slow & spin enemy in place!
+  if (isNagaFang && enemy.spinStunT <= 0 && Math.random() < 0.20) {
     enemy.spinStunT = enemy.isBoss ? 1.5 : 2.3;
     state.hitstop = Math.max(state.hitstop, 0.045);
     addTrauma(0.20);
