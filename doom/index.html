@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;900&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@600;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=24" />
+  <link rel="stylesheet" href="style.css?v=25" />
   <script type="importmap">
     {
       "imports": {
@@ -205,10 +205,18 @@
 
   <!-- CINEMA LETTERBOX BARS & SPACE-ONLY SKIP INDICATOR (Active during 3D Cutscenes!) -->
   <div id="cinemaOverlay" class="cinema-overlay" hidden>
+    <div class="dawn-flare-overlay" id="dawnFlareOverlay" hidden></div>
     <div class="cinema-bar is-top"></div>
     <div class="cinema-bar is-bot"></div>
     <div class="cinema-subtitle" id="cinemaSubtitle" hidden></div>
     <div class="cinema-skip-hint" id="cinemaSkipHint">PRESS <b>[SPACE]</b> TO SKIP</div>
+  </div>
+
+  <!-- SECRET ACHIEVEMENT TOAST ([SECRET ENDING: NEW YEAR, NEW ME]) -->
+  <div id="achievementToast" class="achievement-toast" hidden>
+    <div class="ach-kicker">ACHIEVEMENT UNLOCKED</div>
+    <div class="ach-title" id="achTitle">[SECRET ENDING: NEW YEAR, NEW ME]</div>
+    <div class="ach-sub" id="achSub">You finally got this narrative.</div>
   </div>
 
   <!-- GREGOR / SISYPHUS LOVECRAFTIAN COMIC-INK DIALOGUE MODAL (MATCHES ESC MENU, STRICTLY SPACE TO ADVANCE!) -->
@@ -257,7 +265,7 @@
     </div>
   </div>
 
-  <script src="js/audio.js?v=24"></script>
-  <script type="module" src="js/game.js?v=24"></script>
+  <script src="js/audio.js?v=25"></script>
+  <script type="module" src="js/game.js?v=25"></script>
 </body>
 </html>

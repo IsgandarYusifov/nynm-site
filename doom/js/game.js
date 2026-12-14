@@ -16,7 +16,19 @@ import { ComicDialogueRenderer } from './comicDialogue.js?v=24';
 const EYE_H = 1.72;
 const WORLD_HALF = 134;
 const MAX_HP = 200; // Doubled Wojak Max HP (2.0x!)
+const GREEN_CANDLE_BASE_DMG = 90;         // Effective 252 dmg while Awakened (2.8x); +3 flat per kill -> +63 (+70% exact!)
+const GREEN_CANDLE_TARGET_BONUS = 63;     // +70% above 90 base (21 valley mob kills x +3 flat!)
 const BEST_KEY = 'nynm_openworld_v10_best';
+
+function damp(cur, target, lambda, dt) {
+  return cur + (target - cur) * (1 - Math.exp(-lambda * dt));
+}
+function dampAngle(cur, target, lambda, dt) {
+  let diff = target - cur;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return cur + diff * (1 - Math.exp(-lambda * dt));
+}
 
 const SPAWN_PRESETS = {
   avenue: { name: 'MIDNIGHT PLAZA BASIN', pos: [0, 0, 14], yaw: 0, accent: 0.0 },
@@ -113,7 +125,11 @@ const gregorQuestPreview = document.getElementById('gregorQuestPreview');
 const gregorStepInd = document.getElementById('gregorStepInd');
 const gregorAcceptBtn = document.getElementById('gregorAcceptBtn');
 const cinemaOverlay = document.getElementById('cinemaOverlay');
+const dawnFlareOverlay = document.getElementById('dawnFlareOverlay');
 const cinemaSubtitle = document.getElementById('cinemaSubtitle');
+const achievementToast = document.getElementById('achievementToast');
+const achTitle = document.getElementById('achTitle');
+const achSub = document.getElementById('achSub');
 const bossBarWrap = document.getElementById('bossBarWrap');
 const bossNameEl = document.getElementById('bossName');
 const bossFill = document.getElementById('bossFill');
@@ -140,7 +156,9 @@ const LovecraftComicInkShader = {
     tDiffuse: { value: null },
     uRes: { value: new THREE.Vector2(1440, 900) },
     uTime: { value: 0.0 },
-    uRealmMode: { value: 0.0 } // 0 = monochrome ink, +1 = Bobo Phase 2 Blood Red, -1 = Pepe Victory Emerald!
+    uRealmMode: { value: 0.0 }, // 0 = monochrome ink, +1 = Bobo Blood Red, -1 = Pepe Emerald, -2 = True Ending Daylight Dawn!
+    uChroma: { value: 0.0 },    // Chromatic aberration RGB split for Heart-Split & heavy hits
+    uShock: { value: 0.0 }      // Radial shockwave distortion for Awakening & eruptions
   },
   vertexShader: `
     varying vec2 vUv;
@@ -152,6 +170,8 @@ const LovecraftComicInkShader = {
     uniform vec2 uRes;
     uniform float uTime;
     uniform float uRealmMode;
+    uniform float uChroma;
+    uniform float uShock;
     varying vec2 vUv;
 
     float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
@@ -198,7 +218,20 @@ const LovecraftComicInkShader = {
       float slipX = rareDisturb * (vnoise(vec2(px.y * 0.06, boilT)) - 0.5) * tx.x * 3.4;
 
       vec2 uv = clamp(vUv + vec2(slipX, 0.0), 0.0, 1.0);
+      // Radial shockwave screen distortion during Awakening & boss eruptions
+      if (uShock > 0.002) {
+        vec2 sc = uv - 0.5;
+        float sd = length(sc);
+        float wave = sin(sd * 26.0 - uTime * 16.0) * exp(-sd * 3.0) * uShock * 0.032;
+        uv = clamp(uv + normalize(sc + vec2(0.0001)) * wave, 0.0, 1.0);
+      }
       vec3 raw = toSRGB(texture2D(tDiffuse, uv).rgb);
+      if (uChroma > 0.002) {
+        vec2 caOff = (uv - 0.5) * uChroma * 0.035 + vec2(uChroma * 0.008, 0.0);
+        float cR = toSRGB(texture2D(tDiffuse, clamp(uv + caOff, 0.0, 1.0)).rgb).r;
+        float cB = toSRGB(texture2D(tDiffuse, clamp(uv - caOff, 0.0, 1.0)).rgb).b;
+        raw = vec3(cR, raw.g, cB);
+      }
       float y = luma(raw);
 
       // Fast 5-tap cross edge detection (nearly 2x fewer texture fetches than 9-tap Sobel!)
@@ -269,9 +302,15 @@ const LovecraftComicInkShader = {
       vec3 monoCol = mix(vec3(0.0), vec3(0.915, 0.895, 0.845), finalVal);
       vec3 redCol  = mix(vec3(0.03, 0.0, 0.0), vec3(0.96, 0.22, 0.18), pow(finalVal, 0.85));
       vec3 grnCol  = mix(vec3(0.0, 0.03, 0.01), vec3(0.32, 0.92, 0.52), pow(finalVal, 0.88));
+      vec3 dawnCol = mix(vec3(0.16, 0.18, 0.14), vec3(1.0, 0.96, 0.82), pow(clamp(finalVal * 1.15 + 0.08, 0.0, 1.0), 0.78));
       vec3 outCol  = monoCol;
       if (uRealmMode > 0.01) outCol = mix(monoCol, redCol, clamp(uRealmMode, 0.0, 1.0) * 0.78);
+      else if (uRealmMode < -1.01) outCol = mix(grnCol, dawnCol, clamp(-uRealmMode - 1.0, 0.0, 1.0));
       else if (uRealmMode < -0.01) outCol = mix(monoCol, grnCol, clamp(-uRealmMode, 0.0, 1.0) * 0.68);
+      if (uChroma > 0.01) {
+        outCol.r = min(1.0, outCol.r + uChroma * 0.26 * (raw.r - y + 0.35));
+        outCol.g = min(1.0, outCol.g + uChroma * 0.18 * (raw.g - y + 0.25));
+      }
       float greenPop = smoothstep(0.14, 0.36, raw.g - max(raw.r, raw.b));
       float redPop   = smoothstep(0.18, 0.42, raw.r - max(raw.g, raw.b));
       float goldPop  = smoothstep(0.24, 0.48, min(raw.r, raw.g) - raw.b);
@@ -1057,10 +1096,18 @@ const state = {
   boboDefeatedOnce: false,
   boboRespawnT: 0,
   completed101: false,
+  greenCandleBonus: 0,
+  darkWojakSpawned: false,
+  trueEndingUnlocked: false,
   activeDialogueType: 'gregor',
   cutscene: null,
   realmMode: 0,
   realmTarget: 0,
+  chromaFlash: 0,
+  shockWave: 0,
+  trauma: 0,
+  traumaDirX: 0,
+  traumaDirZ: 0,
   candleRainT: 0,
   gregorNpc: null,
   wpn: 0, clips: [2, 6, 1], maxClips: [2, 6, 1], reserves: [26, 36, 999],
@@ -1069,7 +1116,8 @@ const state = {
   hitstop: 0, shake: 0, bossAwake: false, portalUnlocked: false,
   colliders: [], ramps: [], anchors: [], enemies: [], pickups: [],
   projectiles: [], shockwaves: [], particles: [], shells: [], decals: [],
-  steamPuffs: [], embers: [], watchers: [], boulders: [], meteors: [], greenCandles: [],
+  steamPuffs: [], embers: [], watchers: [], boulders: [], enemyBoulders: [],
+  meteors: [], greenCandles: [], redCandles: [], trails: [], lightningArcs: [], pixelHearts: [],
   flashlightOn: true, flashFlickerT: 0,
   fwTimer: 0, snow: null
 };
@@ -1088,7 +1136,10 @@ function buildOpenWorldCity() {
   state.enemies = []; state.pickups = []; state.projectiles = [];
   state.shockwaves = []; state.particles = []; state.shells = []; state.decals = [];
   state.steamPuffs = []; state.embers = []; state.watchers = [];
-  state.boulders = []; state.meteors = []; state.greenCandles = []; state.gregorNpc = null; state.gateMarker = null; state.cutscene = null;
+  state.boulders = []; state.enemyBoulders = []; state.meteors = [];
+  state.greenCandles = []; state.redCandles = []; state.trails = [];
+  state.lightningArcs = []; state.pixelHearts = [];
+  state.gregorNpc = null; state.gateMarker = null; state.cutscene = null;
   state.bossAwake = false; state.portalUnlocked = false; state.anchorsBroken = 0;
 
   // 360° Vast Ink Void Sky Dome (scaled for 280×280m sculpted valley!)
@@ -1911,27 +1962,30 @@ function buildOpenWorldCity() {
   state.colliders.push({ minX: -9.1, maxX: -5.9, minZ: 4.5, maxZ: 7.9, topY: gregY + 1.55, blocksLOS: false });
 
   // =========================================================================
-  // LIVING SCATTERED VALLEY POPULATION (26 MOBS DISTRIBUTED ACROSS ALL 5 DISTRICTS!)
+  // RESTORED HIGH-DENSITY LIVING VALLEY POPULATION (34 DISTRIBUTED MOBS ACROSS ALL 5 DISTRICTS!)
   // Every enemy spawns on verified open ground (never inside buildings/cars) and patrols its district!
+  // Essential for lively action & farming the +70% Green Candle training quest!
   // CRITICAL: Sisyphus is NOT on the map by default — spawns ONLY when Gregor triggers Quest 1 or Quest 3!
   // =========================================================================
-  // 8 Ouroboros Wheel-Serpents roaming outer avenues & flanks
-  [[-46, -12], [46, 12], [-14, -48], [14, -48], [-64, 16], [64, -18], [-16, 56], [16, 62]].forEach(([x, z]) => {
+  // 10 Ouroboros Wheel-Serpents roaming outer avenues & flanks
+  [[-46, -12], [46, 12], [-14, -48], [14, -48], [-64, 16], [64, -18],
+   [-16, 56], [16, 62], [-86, -18], [86, 18]].forEach(([x, z]) => {
     spawnEnemy('ouroboros', x, z);
   });
 
-  // 6 Hollow Doomers patrolling side alleys & hillsides
-  [[-58, -16], [-88, 12], [58, 18], [88, -16], [-20, 44], [22, -66]].forEach(([x, z]) => {
+  // 9 Hollow Doomers patrolling side streets, hills & plazas
+  [[-58, -16], [-88, 12], [58, 18], [88, -16], [-20, 44], [22, -66],
+   [-110, 4], [110, -6], [0, -62]].forEach(([x, z]) => {
     spawnEnemy('doomer', x, z);
   });
 
-  // 5 Bear Acolytes holding ridges & boulevard approaches
-  [[-16, -72], [16, -72], [-104, -14], [106, 14], [0, 68]].forEach(([x, z]) => {
+  // 7 Bear Acolytes holding ridges, avenues & trench approaches
+  [[-16, -72], [16, -72], [-104, -14], [106, 14], [0, 68], [-56, 8], [56, -8]].forEach(([x, z]) => {
     spawnEnemy('acolyte', x, z);
   });
 
-  // 5 Liquidation Bears guarding outer yards & sunken trench (clear of subway cars!)
-  [[-82, -10], [84, 8], [-16, 98], [16, 98], [0, -102]].forEach(([x, z]) => {
+  // 6 Liquidation Bears guarding outer yards, north approach & sunken trench
+  [[-82, -10], [84, 8], [-16, 98], [16, 98], [-14, -104], [14, -104]].forEach(([x, z]) => {
     spawnEnemy('bear', x, z);
   });
 
@@ -1971,6 +2025,232 @@ function spawnAnchor(label, x, y, z) {
   grp.position.set(x, y, z);
   levelGroup.add(grp);
   state.anchors.push({ label, x, y, z, grp, core, ring, hp: 160, maxHp: 160, alive: true });
+}
+
+// =========================================================================
+// ARTICULATED 3D RIGS: RED-HEART GREATSWORD, DARK WOJAK (SHADOW CLONE), HERO WOJAK CUTSCENE RIG
+// =========================================================================
+function createRedHeartGreatswordMesh() {
+  const g = new THREE.Group();
+  g.name = 'RedHeartGreatsword';
+  const darkSteel = new THREE.MeshToonMaterial({ color: 0x1e1b1d, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
+  const crimsonGlow = new THREE.MeshBasicMaterial({ color: 0xff2420 });
+  const brightEdge = new THREE.MeshBasicMaterial({ color: 0xff9a8a });
+  const inkOl = makeOutlineMat(0.026);
+  const addPart = (geo, mat, px, py, pz, rx = 0, ry = 0, rz = 0, ol = true) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(px, py, pz); m.rotation.set(rx, ry, rz);
+    if (ol) {
+      const o = new THREE.Mesh(geo, inkOl); o.userData.isOutline = true; m.add(o);
+    }
+    g.add(m); return m;
+  };
+  // Pommel & wrapped hilt
+  addPart(new THREE.OctahedronGeometry(0.16, 0), crimsonGlow, 0, -0.55, 0);
+  addPart(new THREE.CylinderGeometry(0.06, 0.07, 0.62, 8), darkSteel, 0, -0.20, 0);
+  // Winged crimson crossguard + glowing split heart crystal core
+  addPart(new THREE.BoxGeometry(0.92, 0.14, 0.16), darkSteel, 0, 0.12, 0);
+  addPart(new THREE.ConeGeometry(0.18, 0.36, 4), crimsonGlow, -0.46, 0.14, 0, 0, 0, 1.35);
+  addPart(new THREE.ConeGeometry(0.18, 0.36, 4), crimsonGlow,  0.46, 0.14, 0, 0, 0, -1.35);
+  addPart(new THREE.OctahedronGeometry(0.20, 0), crimsonGlow, 0, 0.16, 0.06, 0, 0, 0, false);
+  // Massive broad crimson-veined blade + tapering tip
+  addPart(new THREE.BoxGeometry(0.30, 2.05, 0.08), darkSteel, 0, 1.22, 0);
+  addPart(new THREE.BoxGeometry(0.11, 1.92, 0.11), crimsonGlow, 0, 1.20, 0, 0, 0, 0, false);
+  addPart(new THREE.BoxGeometry(0.04, 1.75, 0.12), brightEdge, 0, 1.22, 0, 0, 0, 0, false);
+  addPart(new THREE.ConeGeometry(0.21, 0.62, 4), crimsonGlow, 0, 2.52, 0, 0, Math.PI * 0.25, 0);
+  return g;
+}
+
+function createWojakHumanoidRig(isDark = false) {
+  const root = new THREE.Group();
+  const cloakMat = new THREE.MeshToonMaterial({
+    color: isDark ? 0x160708 : 0x2a2926,
+    map: DISTRESSED_INK_MAP,
+    gradientMap: TOON_GRADIENT
+  });
+  const skinMat = new THREE.MeshToonMaterial({
+    color: isDark ? 0x261214 : 0xe4dfd1,
+    map: DISTRESSED_INK_MAP,
+    gradientMap: TOON_GRADIENT
+  });
+  const accentMat = new THREE.MeshBasicMaterial({ color: isDark ? 0xff221d : 0x24f26b });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: isDark ? 0xff2820 : 0x050505 });
+  const olMat = makeOutlineMat(isDark ? 0.036 : 0.026);
+  const mk = (geo, mat, px = 0, py = 0, pz = 0, addOl = true) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(px, py, pz);
+    m.castShadow = true; m.receiveShadow = true;
+    if (addOl) { const o = new THREE.Mesh(geo, olMat); o.userData.isOutline = true; m.add(o); }
+    return m;
+  };
+
+  const torso = new THREE.Group(); torso.name = 'Torso'; torso.position.set(0, 1.38, 0);
+  torso.add(mk(new THREE.BoxGeometry(0.92, 1.15, 0.56), cloakMat, 0, 0.25, 0));
+  // Hooded shoulders / collar
+  torso.add(mk(new THREE.CylinderGeometry(0.56, 0.66, 0.36, 8), cloakMat, 0, 0.72, 0));
+  // Chest Heart (Emerald 4chan Heart for Hero Wojak; Dark Crimson Heart + Embedded Greatsword for Dark Wojak!)
+  const heart = mk(new THREE.OctahedronGeometry(0.22, 0), accentMat, 0, 0.34, -0.32, false);
+  heart.name = 'ChestHeart';
+  torso.add(heart);
+
+  if (isDark) {
+    const chestSword = createRedHeartGreatswordMesh();
+    chestSword.name = 'ChestSword';
+    // Embedded diagonally into Dark Wojak's chest!
+    chestSword.scale.setScalar(0.86);
+    chestSword.position.set(0.06, 0.36, -0.22);
+    chestSword.rotation.set(1.18, 0.12, -0.32);
+    torso.add(chestSword);
+  }
+
+  // Head (classic stark Wojak skull + intense eyes)
+  const head = new THREE.Group(); head.name = 'Head'; head.position.set(0, 0.96, 0);
+  const skull = mk(new THREE.SphereGeometry(0.38, 12, 10), skinMat, 0, 0.24, 0);
+  skull.scale.set(0.90, 1.14, 0.94);
+  head.add(skull);
+  // Hood shroud around back/top of head
+  const hood = mk(new THREE.SphereGeometry(0.43, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.68), cloakMat, 0, 0.26, 0.08);
+  hood.rotation.x = 0.28;
+  head.add(hood);
+  // Eyes facing -Z (standard forward for enemy/cutscene lookAt)
+  head.add(mk(new THREE.BoxGeometry(0.14, 0.065, 0.06), eyeMat, -0.13, 0.26, -0.34, false));
+  head.add(mk(new THREE.BoxGeometry(0.14, 0.065, 0.06), eyeMat,  0.13, 0.26, -0.34, false));
+  head.add(mk(new THREE.BoxGeometry(0.18, 0.035, 0.04), eyeMat, 0, 0.08, -0.34, false));
+  torso.add(head);
+
+  // Articulated Arms
+  const armL = new THREE.Group(); armL.name = 'ArmL'; armL.position.set(-0.62, 0.72, 0);
+  armL.add(mk(new THREE.BoxGeometry(0.28, 0.92, 0.28), cloakMat, 0, -0.38, 0));
+  armL.add(mk(new THREE.SphereGeometry(0.14, 8, 6), skinMat, 0, -0.88, 0));
+  torso.add(armL);
+
+  const armR = new THREE.Group(); armR.name = 'ArmR'; armR.position.set(0.62, 0.72, 0);
+  armR.add(mk(new THREE.BoxGeometry(0.28, 0.92, 0.28), cloakMat, 0, -0.38, 0));
+  armR.add(mk(new THREE.SphereGeometry(0.14, 8, 6), skinMat, 0, -0.88, 0));
+  torso.add(armR);
+
+  // Articulated Legs
+  const legL = new THREE.Group(); legL.name = 'LegL'; legL.position.set(-0.24, 1.15, 0);
+  legL.add(mk(new THREE.BoxGeometry(0.32, 1.12, 0.34), cloakMat, 0, -0.56, 0));
+  const legR = new THREE.Group(); legR.name = 'LegR'; legR.position.set(0.24, 1.15, 0);
+  legR.add(mk(new THREE.BoxGeometry(0.32, 1.12, 0.34), cloakMat, 0, -0.56, 0));
+
+  root.add(torso, legL, legR);
+  return root;
+}
+
+// Dynamic Trauma Camera Shake + Rich Combat VFX (Ground Cracks, Pixel Hearts, 3D Lightning, Motion Trails!)
+function addTrauma(amount, dirX = 0, dirZ = 0) {
+  state.trauma = Math.min(1.0, (state.trauma || 0) + amount);
+  if (dirX || dirZ) {
+    state.traumaDirX = dirX; state.traumaDirZ = dirZ;
+  }
+}
+
+const crackTex = (() => {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 256, 256);
+  const gr = g.createRadialGradient(128, 128, 6, 128, 128, 118);
+  gr.addColorStop(0, 'rgba(0,0,0,0.88)'); gr.addColorStop(0.45, 'rgba(0,0,0,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(128, 128, 118, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = '#000000';
+  for (let i = 0; i < 11; i++) {
+    let ang = (i / 11) * Math.PI * 2 + (i % 3) * 0.14;
+    let cx = 128, cy = 128;
+    g.lineWidth = 4.5 - (i % 2) * 1.4;
+    g.beginPath(); g.moveTo(cx, cy);
+    for (let s = 0; s < 5; s++) {
+      ang += ((s % 2 ? 1 : -1) * 0.28);
+      cx += Math.cos(ang) * (18 + s * 4);
+      cy += Math.sin(ang) * (18 + s * 4);
+      g.lineTo(cx, cy);
+    }
+    g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+
+function addGroundCrackDecal(x, y, z, scale = 3.4) {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(scale, scale),
+    new THREE.MeshBasicMaterial({ map: crackTex, transparent: true, opacity: 0.92, depthWrite: false })
+  );
+  m.rotation.x = -Math.PI / 2; m.rotation.z = Math.random() * 6.28;
+  m.position.set(x, y + 0.085, z);
+  levelGroup.add(m); state.decals.push(m);
+  if (state.decals.length > 72) levelGroup.remove(state.decals.shift());
+}
+
+const pixelHeartTex = (() => {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  const g = c.getContext('2d');
+  const bmp = ['01100110','11111111','11111111','11111111','01111110','00111100','00011000'];
+  g.fillStyle = '#000000';
+  bmp.forEach((row, ry) => [...row].forEach((ch, rx) => {
+    if (ch === '1') g.fillRect(6 + rx * 6, 9 + ry * 6, 8, 8);
+  }));
+  g.fillStyle = '#36ff80';
+  bmp.forEach((row, ry) => [...row].forEach((ch, rx) => {
+    if (ch === '1') g.fillRect(7 + rx * 6, 10 + ry * 6, 6, 6);
+  }));
+  const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+
+function spawnPixelHearts(x, y, z, count = 10, colorHex = 0x36ff80) {
+  for (let i = 0; i < count; i++) {
+    const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: pixelHeartTex, color: colorHex, transparent: true, opacity: 0.95, depthWrite: false }));
+    const sc = 0.42 + Math.random() * 0.42;
+    spr.scale.set(sc, sc, 1);
+    spr.position.set(x + (Math.random() - 0.5) * 3.2, y + Math.random() * 1.6, z + (Math.random() - 0.5) * 3.2);
+    levelGroup.add(spr);
+    state.pixelHearts.push({
+      spr,
+      vx: (Math.random() - 0.5) * 2.2,
+      vy: 2.2 + Math.random() * 2.6,
+      vz: (Math.random() - 0.5) * 2.2,
+      life: 1.1 + Math.random() * 0.9,
+      maxLife: 2.0
+    });
+  }
+}
+
+function spawnLightningArc(p1, p2, colorHex = 0xff2a24, life = 0.22) {
+  const segs = 7;
+  const pts = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const jit = (i === 0 || i === segs) ? 0 : 0.72;
+    pts.push(new THREE.Vector3(
+      p1.x + (p2.x - p1.x) * t + (Math.random() - 0.5) * jit,
+      p1.y + (p2.y - p1.y) * t + (Math.random() - 0.5) * jit,
+      p1.z + (p2.z - p1.z) * t + (Math.random() - 0.5) * jit
+    ));
+  }
+  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  const mat = new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.95 });
+  const line = new THREE.Line(geo, mat);
+  levelGroup.add(line);
+  state.lightningArcs.push({ line, geo, mat, life, maxLife: life });
+}
+
+const trailBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+function spawnMotionTrail(x, y, z, sx = 1.2, sy = 1.4, sz = 1.2, colorHex = 0x050505, life = 0.28) {
+  if (state.trails.length > 64) return;
+  const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.42, depthWrite: false });
+  const m = new THREE.Mesh(trailBoxGeo, mat);
+  m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.rotation.y = Math.random() * 3.14;
+  levelGroup.add(m);
+  state.trails.push({ mesh: m, mat, life, maxLife: life });
+}
+
+function showAchievement(title, sub = '') {
+  if (!achievementToast) return;
+  if (achTitle) achTitle.textContent = title;
+  if (achSub) achSub.textContent = sub;
+  achievementToast.hidden = false;
+  window.DoomAudio?.sfxJackpot?.();
+  setTimeout(() => { achievementToast.hidden = true; }, 7500);
 }
 
 // Guaranteed collision-free spawn resolver (spirals outward so NO mob or boss ever spawns inside a building/car!)
@@ -2017,10 +2297,11 @@ function spawnEnemy(kind, x, z, isBoss = false) {
     acolyte:    { name: 'BEAR ACOLYTE', key: 'mob_acolyte', scale: 1.10, hp: 185, speed: 4.5, ranged: true, dmg: 15, pts: 320, radius: 1.05, h: 2.8, flank: (Math.random() < 0.5 ? -0.32 : 0.32), teleDur: 0.32, boltCol: 0xebe6d8, chaos: true },
     bear:       { name: 'LIQUIDATION BEAR', key: 'mob_bear', scale: 1.16, hp: 310, speed: 5.8, ranged: false, dmg: 22, pts: 420, radius: 1.32, h: 3.1, flank: 0.18, teleDur: 0.28, boltCol: 0xebe6d8, chaos: true },
     ouroboros:  { name: 'OUROBOROS', key: 'mob_ouroboros', scale: 1.10, hp: 155, speed: 8.6, ranged: false, dmg: 16, pts: 280, radius: 1.18, h: 2.3, flank: 0, teleDur: 0.16, boltCol: 0xebe6d8, chaos: true },
-    sisyphus:   { name: 'SISYPHUS', key: 'mob_sisyphus', scale: 1.22, hp: 760, speed: 5.4, ranged: false, dmg: 30, pts: 1200, radius: 1.85, h: 3.3, flank: 0, teleDur: 0.28, boltCol: 0xebe6d8, miniBoss: true },
+    sisyphus:   { name: 'SISYPHUS', key: 'mob_sisyphus', scale: 1.24, hp: 2280, speed: 5.6, ranged: false, dmg: 30, pts: 1800, radius: 1.85, h: 3.3, flank: 0, teleDur: 0.28, boltCol: 0xebe6d8, miniBoss: true },
     fud_golem:  { name: 'FUD-GOLEM', key: 'boss_fud_golem', scale: 1.26, hp: 920, speed: 3.8, ranged: true, dmg: 24, pts: 1600, radius: 2.0, h: 4.4, flank: 0, teleDur: 0.38, boltCol: 0xebe6d8, chaos: true, miniBoss: true },
     liquidator: { name: 'THE LIQUIDATOR', key: 'boss_liquidator', scale: 1.18, hp: 740, speed: 7.8, ranged: false, dmg: 24, pts: 1600, radius: 1.38, h: 3.5, flank: 0.52, teleDur: 0.20, boltCol: 0xebe6d8, chaos: true, miniBoss: true },
-    bobo:       { name: 'BOBO — BEAR MARKET DESTROYER', key: 'boss_bobo_king', scale: 1.38, hp: 2150, speed: 5.4, ranged: true, dmg: 28, pts: 7500, radius: 2.45, h: 5.5, flank: 0, teleDur: 0.36, boltCol: 0xebe6d8, chaos: true }
+    bobo:       { name: 'BOBO — BEAR MARKET DESTROYER', key: 'boss_bobo_king', scale: 1.38, hp: 2150, speed: 5.4, ranged: true, dmg: 28, pts: 7500, radius: 2.45, h: 5.5, flank: 0, teleDur: 0.36, boltCol: 0xebe6d8, chaos: true },
+    dark_wojak: { name: 'DARK WOJAK — THE SHADOW SELF', key: 'proc_dark_wojak', scale: 1.28, hp: 6450, speed: 12.6, ranged: true, dmg: 34, pts: 15000, radius: 1.35, h: 3.1, flank: 0.58, teleDur: 0.24, boltCol: 0xff2820, chaos: true }
   };
   const d = defs[kind] || defs.doomer;
   const [safeX, safeZ] = findSafeSpawnPos(x, z, d.radius);
@@ -2028,7 +2309,9 @@ function spawnEnemy(kind, x, z, isBoss = false) {
   const baseTY = getTerrainHeight(x, z);
   const y = getWorldGroundHeight(x, z, baseTY + 2.0);
   const root = new THREE.Group();
-  const mesh = cloneStylized3D(d.key, isBoss ? 0.044 : 0.032);
+  const mesh = (d.key === 'proc_dark_wojak')
+    ? createWojakHumanoidRig(true)
+    : cloneStylized3D(d.key, isBoss ? 0.044 : 0.032);
   mesh.scale.setScalar(d.scale);
 
   if (TEX.plates[kind]) {
@@ -2047,7 +2330,10 @@ function spawnEnemy(kind, x, z, isBoss = false) {
   const en = {
     ...d, kind, isBoss, maxHp: d.hp, x, y, z, vx: 0, vz: 0, root, mesh,
     homeX: x, homeZ: z, patrolX: patX, patrolZ: patZ, patrolWait: Math.random() * 1.6,
-    alerted: isBoss || kind === 'sisyphus', stuckT: 0, lastX: x, lastZ: z,
+    alerted: isBoss || kind === 'sisyphus' || kind === 'dark_wojak', stuckT: 0, lastX: x, lastZ: z,
+    squash: 1.0, squashVel: 0.0, trailT: 0,
+    boulderThrowCD: 4.5, boulderWindupT: 0, boulderTeleRing: null, boulderReformT: 0,
+    redCandleCD: 5.0, redCandleWindupT: 0, shadowDashCD: 2.6,
     j: {
       torso: mesh.getObjectByName('Torso'), head: mesh.getObjectByName('Head'),
       jaw: mesh.getObjectByName('Jaw'), hammer: mesh.getObjectByName('Hammer'),
@@ -2060,7 +2346,8 @@ function spawnEnemy(kind, x, z, isBoss = false) {
       foreL: mesh.getObjectByName('ForearmL'), foreR: mesh.getObjectByName('ForearmR'),
       legL: mesh.getObjectByName('LegL'), legR: mesh.getObjectByName('LegR'),
       shinL: mesh.getObjectByName('ShinL'), shinR: mesh.getObjectByName('ShinR'),
-      ringPivot: mesh.getObjectByName('RingPivot'), boulderPivot: mesh.getObjectByName('BoulderPivot')
+      ringPivot: mesh.getObjectByName('RingPivot'), boulderPivot: mesh.getObjectByName('BoulderPivot'),
+      chestSword: mesh.getObjectByName('ChestSword')
     },
     aiState: 'PATROL', stateT: 0, animT: Math.random() * 6, atkCD: 0.7 + Math.random() * 0.9,
     hitFlash: 0, phase2: false, slamCycle: 0, deathFall: 0, alive: true,
@@ -2171,11 +2458,12 @@ function updateQuestMarkers(nowSec) {
 
   // 1. GREGOR OVERHEAD MARKER (! for new/secret quest, ? for turn-in ready!)
   let gregState = null;
-  if (state.questStage === 0 || state.questStage === 5 || state.questStage === 6) gregState = 'goldBang';
+  if (state.questStage === 0 || state.questStage === 5 || state.questStage === 6 || state.questStage === 7) gregState = 'goldBang';
   else if (
     (state.questStage === 1 && state.sisyphus1Defeated) ||
     (state.questStage === 2 && state.nagaShards >= 10) ||
-    (state.questStage === 3 && state.hasEyeOfNaga)
+    (state.questStage === 3 && state.hasEyeOfNaga) ||
+    (state.questStage === 8 && state.greenCandleBonus >= GREEN_CANDLE_TARGET_BONUS)
   ) gregState = 'goldQuery';
 
   if (state.gregorNpc && state.gregorNpc.marker) {
@@ -2213,7 +2501,8 @@ function updateQuestMarkers(nowSec) {
     const isQ2Ouro = e.alive && state.questStage === 2 && state.nagaShards < 10 && e.kind === 'ouroboros';
     const isQ3Sis = e.alive && state.questStage === 3 && !state.hasEyeOfNaga && e.kind === 'sisyphus';
     const isBobo = e.alive && e.kind === 'bobo';
-    const desired = isBobo ? 'bossSkull' : ((isQ1Sis || isQ2Ouro || isQ3Sis) ? 'bossBang' : null);
+    const isDarkWojak = e.alive && e.kind === 'dark_wojak';
+    const desired = (isBobo || isDarkWojak) ? 'bossSkull' : ((isQ1Sis || isQ2Ouro || isQ3Sis) ? 'bossBang' : null);
 
     if (desired) {
       if (!e.qMarker) {
@@ -2226,11 +2515,14 @@ function updateQuestMarkers(nowSec) {
         e.qMarkerKind = desired;
       }
       e.qMarker.visible = true;
-      const baseSz = isBobo ? 2.45 : (e.kind === 'sisyphus' ? 1.85 : 1.35);
+      const baseSz = (isBobo || isDarkWojak) ? 2.45 : (e.kind === 'sisyphus' ? 1.85 : 1.35);
       e.qMarker.position.set(e.x, e.y + e.h + 1.15 + bob, e.z);
       e.qMarker.scale.set(baseSz * pulse, baseSz * pulse, 1);
 
-      if (isBobo) {
+      if (isDarkWojak) {
+        primaryTarget = { x: e.x, y: e.y + e.h + 1.0, z: e.z, label: 'DARK WOJAK' };
+        primaryIsBoss = true;
+      } else if (isBobo && !primaryIsBoss) {
         primaryTarget = { x: e.x, y: e.y + e.h + 1.0, z: e.z, label: 'BOBO' };
         primaryIsBoss = true;
       } else if ((isQ1Sis || isQ3Sis) && !primaryIsBoss) {
@@ -2522,7 +2814,8 @@ function renderCompass() {
     (state.questStage === 1 && en.kind === 'sisyphus') ||
     (state.questStage === 2 && state.nagaShards < 10 && en.kind === 'ouroboros') ||
     (state.questStage === 3 && !state.hasEyeOfNaga && en.kind === 'sisyphus') ||
-    (state.questStage === 4 && en.kind === 'bobo')
+    (state.questStage === 4 && en.kind === 'bobo') ||
+    (state.questStage === 9 && en.kind === 'dark_wojak')
   ));
   if (qTarget) {
     const qAng = Math.atan2(-(qTarget.x - state.px), -(qTarget.z - state.pz));
@@ -2560,6 +2853,7 @@ function showCinematicBanner(msg, durMs = 4600, gold = false) {
 
 function updateQuestHUD() {
   if (!questTitle) return;
+  const gcPct = Math.min(70, Math.round((state.greenCandleBonus / GREEN_CANDLE_BASE_DMG) * 100));
   if (state.questStage === 0) {
     questTitle.textContent = 'OBJECTIVE: SPEAK TO GREGOR [G]';
   } else if (state.questStage === 1) {
@@ -2580,8 +2874,16 @@ function updateQuestHUD() {
     questTitle.textContent = 'ENTER GATE 2027 · OR SPEAK TO GREGOR [G]';
   } else if (state.questStage === 6) {
     questTitle.textContent = 'SPEAK TO GREGOR ONE FINAL TIME [G]';
+  } else if (state.questStage === 7) {
+    questTitle.textContent = 'OBJECTIVE: SPEAK TO GREGOR [!] TO MASTER THE HEART';
+  } else if (state.questStage === 8) {
+    questTitle.textContent = state.greenCandleBonus >= GREEN_CANDLE_TARGET_BONUS
+      ? 'OBJECTIVE: GREEN CANDLE +70% — RETURN TO GREGOR [?]'
+      : `OBJECTIVE: DEFEAT VALLEY MOBS TO EMPOWER GREEN CANDLE (+${gcPct}% / +70%)`;
+  } else if (state.questStage === 9) {
+    questTitle.textContent = 'OBJECTIVE: DEFEAT DARK WOJAK — THE SHADOW SELF';
   } else {
-    questTitle.textContent = '101% COMPLETE · ENTER GATE 2027 OR TEST [Q]';
+    questTitle.textContent = 'SECRET ENDING: NEW YEAR, NEW ME · ENTER GATE 2027';
   }
 }
 
@@ -2921,7 +3223,7 @@ function playBoboSummonCutscene() {
   );
 }
 
-// CUTSCENE 4: WOJAK 30% HP AWAKENING — THE 4CHAN HEART OF PEPE (5.2s!)
+// CUTSCENE 4: WOJAK 30% HP AWAKENING — 0.25x SLOW-MO CHEST ZOOM, RADIAL SHOCKWAVE & BASS DROP (5.4s!)
 function triggerWojakAwakening() {
   if (state.awakened) return;
   state.awakened = true;
@@ -2933,10 +3235,16 @@ function triggerWojakAwakening() {
     'awakening',
     (cs) => {
       cs.exploded = false;
-      cs.baseFov = 75;
-      // Clear active falling red candles so the emerald shockwave visibly vaporizes them!
+      cs.wojakRig = createWojakHumanoidRig(false);
+      cs.wojakRig.position.set(state.px, state.py, state.pz);
+      cs.wojakRig.rotation.y = state.yaw;
+      levelGroup.add(cs.wojakRig); cs.tempObjs.push(cs.wojakRig);
+      cs.heartLight = new THREE.PointLight(0x28f572, 2.5, 18, 1.2);
+      cs.heartLight.position.set(state.px, state.py + 1.65, state.pz);
+      levelGroup.add(cs.heartLight); cs.tempObjs.push(cs.heartLight);
+
       cs.rings = [];
-      const rGeo = new THREE.TorusGeometry(1.4, 0.14, 10, 28);
+      const rGeo = new THREE.TorusGeometry(1.4, 0.16, 10, 32);
       const rMat = new THREE.MeshBasicMaterial({ color: 0x22f068 });
       for (let i = 0; i < 3; i++) {
         const ring = new THREE.Mesh(rGeo, rMat);
@@ -2949,40 +3257,50 @@ function triggerWojakAwakening() {
     },
     (cs, dt) => {
       const t = cs.t;
-      const bobo = state.enemies.find((en) => en.alive && en.kind === 'bobo');
-      const lx = bobo ? bobo.x : state.px - Math.sin(state.yaw) * 12;
-      const ly = bobo ? bobo.y + 3.2 : state.py + 2.0;
-      const lz = bobo ? bobo.z : state.pz - Math.cos(state.yaw) * 12;
+      const fx = -Math.sin(state.yaw), fz = -Math.cos(state.yaw);
+      const beat = 0.5 + 0.5 * Math.sin(t * 10.5);
+      cs.heartLight.intensity = 4.0 + beat * 12.0;
 
-      // Heartbeat emerald vignette pulse + dramatic zoom & shake
-      const beat = 0.5 + 0.5 * Math.sin(t * 9.0);
-      fxOverlay.style.boxShadow = `inset 0 0 ${Math.round(110 + beat * 110)}px rgba(34, 240, 104, ${(0.35 + beat * 0.42).toFixed(2)})`;
-      camera.fov = 75 - Math.sin(Math.min(1, t / 2.2) * Math.PI) * 16;
+      // Phase 1 (0 -> 2.4s): 0.25x dramatic slow-mo zoom directly onto Wojak's glowing emerald 4chan Heart!
+      const zoomP = Math.min(1, t / 2.2);
+      const easeZ = zoomP * zoomP * (3 - 2 * zoomP);
+      const camDist = (t < 2.4) ? (3.8 - easeZ * 2.15) : (1.65 + Math.min(1, (t - 2.4) / 2.2) * 3.8);
+      const shakeAmt = (t > 2.2 && t < 3.4) ? 0.18 : 0.025;
+      camera.fov = (t < 2.4) ? (75 - easeZ * 24) : (51 + Math.min(1, (t - 2.4) / 1.4) * 28);
       camera.updateProjectionMatrix();
       camera.position.set(
-        state.px + (Math.random() - 0.5) * (t > 1.2 && t < 2.2 ? 0.16 : 0.03),
-        state.py + EYE_H + Math.min(0.65, t * 0.25),
-        state.pz
+        state.px + fx * camDist + (Math.random() - 0.5) * shakeAmt,
+        state.py + 1.68 + (t > 2.4 ? (t - 2.4) * 0.22 : 0) + (Math.random() - 0.5) * shakeAmt,
+        state.pz + fz * camDist
       );
-      camera.lookAt(lx, ly, lz);
+      camera.lookAt(state.px, state.py + 1.66, state.pz);
 
-      if (t >= 1.3 && !cs.exploded) {
+      fxOverlay.style.boxShadow = `inset 0 0 ${Math.round(115 + beat * 125)}px rgba(34, 240, 104, ${(0.36 + beat * 0.44).toFixed(2)})`;
+      if (Math.random() < dt * 10) spawnPixelHearts(state.px, state.py + 1.3, state.pz, 2, 0x36ff80);
+
+      // Phase 2 (t = 2.4s): Radial shockwave bass-drop burst!
+      if (t >= 2.4 && !cs.exploded) {
         cs.exploded = true;
+        state.shockWave = 1.0;
+        state.chromaFlash = 0.72;
+        addTrauma(0.75);
         window.DoomAudio?.setAwakenedMusic?.(true);
-        spawnInkBurst(state.px, state.py + 1.4, state.pz, 0x22f068, 55, 13);
-        // Vaporize incoming Red Candles & push nearby enemies back!
+        window.DoomAudio?.sfxBFG?.();
+        spawnInkBurst(state.px, state.py + 1.5, state.pz, 0x22f068, 60, 14);
+        spawnPixelHearts(state.px, state.py + 1.5, state.pz, 14, 0x36ff80);
+        addGroundCrackDecal(state.px, state.py, state.pz, 6.2);
         for (let i = state.meteors.length - 1; i >= 0; i--) {
           levelGroup.remove(state.meteors[i].mesh);
           levelGroup.remove(state.meteors[i].mark);
         }
         state.meteors = [];
-        state.realmTarget = -0.32;
+        state.realmTarget = -0.34;
       }
 
       cs.rings.forEach((ring, i) => {
-        const sc = 0.6 + Math.max(0, t - 1.1 - i * 0.16) * 14;
+        const sc = 0.4 + Math.max(0, t - 2.25 - i * 0.14) * 16;
         ring.scale.setScalar(sc);
-        ring.position.y = state.py + 0.5 + (t * 1.4 + i * 0.6);
+        ring.position.y = state.py + 0.6 + (Math.max(0, t - 2.2) * 1.8 + i * 0.55);
       });
       state.realmMode += (state.realmTarget - state.realmMode) * Math.min(1, dt * 2.4);
       inkPass.uniforms.uRealmMode.value = state.realmMode;
@@ -2991,20 +3309,20 @@ function triggerWojakAwakening() {
       camera.fov = 75;
       camera.updateProjectionMatrix();
       fxOverlay.style.boxShadow = 'none';
-      state.slowMoT = 1.2;
+      state.slowMoT = 1.6; // 0.25x post-awakening slow-motion snap!
       window.DoomAudio?.setAwakenedMusic?.(true);
       showAlert('AWAKENED — 2.8x DAMAGE · FULL HP · BOBO IS NOW VULNERABLE!');
     },
-    5.0
+    5.4
   );
 }
 
-// CUTSCENE 5: SECRET 101% MASTER PEPE RETURN (Emerges from Shadows -> Shoulder Pat -> Fades — 12.2s!)
+// CUTSCENE 5: SECRET 101% MASTER PEPE RETURN (Shadow Pan, Rim Light, Shoulder Pat -> Mist Dissolve — 12.2s!)
 function startPepeSecretCutscene() {
   const gx = state.gregorNpc ? state.gregorNpc.x : -7.5;
   const gz = state.gregorNpc ? state.gregorNpc.z : 6.2;
   const wy = getTerrainHeight(gx + 3.4, gz + 3.2);
-  state.px = gx + 3.4; state.pz = gz + 3.2; state.py = wy;
+  state.px = gx + 3.4; state.pz = gz + 3.2; state.py = wy; state.smoothPy = wy;
 
   beginCutscene(
     'pepe_secret',
@@ -3028,10 +3346,15 @@ function startPepeSecretCutscene() {
       cs.legL = pepeRoot.getObjectByName('LegL');
       cs.legR = pepeRoot.getObjectByName('LegR');
 
-      const pepeLight = new THREE.PointLight(0x2cf274, 0.0, 16, 1.3);
-      pepeLight.position.set(cs.startX, startY + 2.2, cs.startZ);
+      const pepeLight = new THREE.PointLight(0x2cf274, 0.0, 18, 1.2);
+      pepeLight.position.set(cs.startX, startY + 2.4, cs.startZ);
       levelGroup.add(pepeLight); cs.tempObjs.push(pepeLight);
       cs.light = pepeLight;
+
+      const rim = new THREE.PointLight(0xa8ffc4, 0.0, 14, 1.4);
+      rim.position.set(cs.startX - 1.4, startY + 3.1, cs.startZ - 1.4);
+      levelGroup.add(rim); cs.tempObjs.push(rim);
+      cs.rim = rim;
 
       cs.spoke = false; cs.patted = false; cs.notified101 = false;
       setCinemaSub('A familiar emerald shadow stirs behind the iron bed...', 'emerald');
@@ -3040,15 +3363,12 @@ function startPepeSecretCutscene() {
       const t = cs.t;
       const p = cs.pepe;
 
-      // 1. Slow emergence from pitch-black shadows behind Gregor's bed (0 -> 2.2s)
-      // 2. Calm steady walk up to Wojak (1.8 -> 5.4s)
-      // 3. Warm double pat on Wojak's shoulder + knowing nod + quote (5.4 -> 8.8s)
-      // 4. Graceful fade back into shadows + 101% Victory Banner (8.8 -> 12.2s)
       let alpha = 1.0;
       if (t < 2.2) alpha = Math.min(1, t / 2.1);
       else if (t > 8.8) alpha = Math.max(0, 1 - (t - 8.8) / 2.2);
       p.traverse((o) => { if (o.isMesh && o.material) o.material.opacity = alpha; });
-      cs.light.intensity = alpha * 8.5;
+      cs.light.intensity = alpha * 9.5;
+      cs.rim.intensity = alpha * 6.5;
 
       const walkT = Math.max(0, Math.min(1, (t - 1.8) / 3.6));
       const easeW = walkT * walkT * (3 - 2 * walkT);
@@ -3059,37 +3379,36 @@ function startPepeSecretCutscene() {
       p.position.set(px, py + stepBob, pz);
       p.rotation.y = Math.atan2(state.px - px, state.pz - pz) + Math.PI;
       cs.light.position.set(px, py + 2.2, pz);
+      cs.rim.position.set(px - 1.2, py + 3.0, pz - 1.2);
+      if (Math.random() < dt * 7 && alpha > 0.25) spawnPixelHearts(px, py + 1.4, pz, 1, 0x36ff80);
 
       if (walkT > 0 && walkT < 1) {
-        if (cs.legL) cs.legL.rotation.x = Math.sin(t * 6.5) * 0.44;
-        if (cs.legR) cs.legR.rotation.x = -Math.sin(t * 6.5) * 0.44;
+        if (cs.legL) cs.legL.rotation.x = damp(cs.legL.rotation.x, Math.sin(t * 6.5) * 0.44, 14, dt);
+        if (cs.legR) cs.legR.rotation.x = damp(cs.legR.rotation.x, -Math.sin(t * 6.5) * 0.44, 14, dt);
       } else {
-        if (cs.legL) cs.legL.rotation.x *= 0.85;
-        if (cs.legR) cs.legR.rotation.x *= 0.85;
+        if (cs.legL) cs.legL.rotation.x = damp(cs.legL.rotation.x, 0, 10, dt);
+        if (cs.legR) cs.legR.rotation.x = damp(cs.legR.rotation.x, 0, 10, dt);
       }
 
-      // Warm double shoulder-pat gesture + gentle proud head nod!
       if (cs.armR) {
-        if (t >= 5.5 && t <= 8.6) {
-          const pat = Math.sin((t - 5.5) * 4.8) * 0.16;
-          cs.armR.rotation.x = -1.28 + pat;
-        } else {
-          cs.armR.rotation.x *= 0.88;
-        }
+        const targetArm = (t >= 5.5 && t <= 8.6) ? (-1.28 + Math.sin((t - 5.5) * 4.8) * 0.16) : 0;
+        cs.armR.rotation.x = damp(cs.armR.rotation.x, targetArm, 12, dt);
       }
       if (cs.head) {
-        cs.head.rotation.x = (t >= 6.4 && t <= 8.2) ? Math.sin((t - 6.4) * 2.2) * 0.16 : 0;
+        const targetHead = (t >= 6.4 && t <= 8.2) ? Math.sin((t - 6.4) * 2.2) * 0.16 : 0;
+        cs.head.rotation.x = damp(cs.head.rotation.x, targetHead, 10, dt);
       }
 
       if (t >= 5.6 && !cs.spoke) {
         cs.spoke = true;
         window.DoomAudio?.sfxPickup?.();
-        spawnInkBurst(px, py + 1.8, pz, 0x22f068, 18, 5);
+        spawnInkBurst(px, py + 1.8, pz, 0x22f068, 22, 6);
+        spawnPixelHearts(px, py + 2.0, pz, 8, 0x36ff80);
         setCinemaSub('PEPE: "I knew you would make it, Wojak."', 'emerald');
       }
       if (t >= 9.0 && !cs.patted) {
         cs.patted = true;
-        spawnInkBurst(px, py + 1.6, pz, 0x22f068, 28, 6);
+        spawnInkBurst(px, py + 1.6, pz, 0x22f068, 32, 7);
       }
       if (t >= 10.2 && !cs.notified101) {
         cs.notified101 = true;
@@ -3097,14 +3416,15 @@ function startPepeSecretCutscene() {
         setCinemaSub('You have beaten this market 101%!', 'gold');
       }
 
-      // Intimate slow-dolly camera from wide shadow reveal -> eye-to-eye close-up with Master Pepe!
+      // Smooth shadow pan -> intimate eye-to-eye close-up with Master Pepe!
       const camZoom = Math.min(1, t / 5.4);
-      camera.fov = 72 - camZoom * 14;
+      const easeC = camZoom * camZoom * (3 - 2 * camZoom);
+      camera.fov = 72 - easeC * 15;
       camera.updateProjectionMatrix();
       camera.position.set(
-        state.px + (1 - camZoom) * 0.6,
-        state.py + EYE_H + (1 - camZoom) * 0.25,
-        state.pz + (1 - camZoom) * 0.6
+        state.px + (1 - easeC) * 1.4,
+        state.py + EYE_H + (1 - easeC) * 0.35,
+        state.pz + (1 - easeC) * 0.8
       );
       camera.lookAt(px, py + 2.05, pz);
     },
@@ -3112,15 +3432,301 @@ function startPepeSecretCutscene() {
       camera.fov = 75;
       camera.updateProjectionMatrix();
       state.completed101 = true;
-      state.questStage = 7;
-      showCinematicBanner('You have beaten this market 101%!', 5200, true);
+      state.questStage = 7; // Opens Post-Game Expansion: Taming the Green Candle -> Dark Wojak!
+      showCinematicBanner('You have beaten this market 101%! · Speak to Gregor [!] to Master the Heart.', 5600, true);
     },
     12.2
   );
 }
 
+// Spawn Dark Wojak Secret Boss (3.0x Bobo Max HP = 6450 HP, +15% power/agility, Red Candle Eruption every 5s!)
+function spawnDarkWojakBoss(x, z) {
+  for (let i = state.enemies.length - 1; i >= 0; i--) {
+    if (state.enemies[i].kind === 'dark_wojak') {
+      if (state.enemies[i].qMarker) levelGroup.remove(state.enemies[i].qMarker);
+      levelGroup.remove(state.enemies[i].root);
+      state.enemies.splice(i, 1);
+    }
+  }
+  state.darkWojakSpawned = true;
+  state.questStage = 9;
+  const dw = spawnEnemy('dark_wojak', x, z, true);
+  dw.alerted = true;
+  dw.redCandleCD = 4.2;
+  const aura = new THREE.PointLight(0xff1e18, 10.0, 22, 1.3);
+  aura.position.set(0, 2.2, 0);
+  dw.root.add(aura);
+  state.totalEnemies = state.enemies.length;
+  state.bossAwake = true;
+  bossBarWrap.hidden = false;
+  bossNameEl.textContent = dw.name;
+  bossFill.style.width = '100%';
+  state.realmTarget = 0.78;
+  window.DoomAudio?.setBossMode(true);
+  window.DoomAudio?.setAwakenedMusic?.(true);
+  return dw;
+}
+
+// CUTSCENE 6: THE HEART-SPLIT — WOJAK KNEELS, RED/GREEN LIGHTNING, DARK WOJAK TEARS OUT (8.4s!)
+function playHeartSplitCutscene() {
+  const gx = state.gregorNpc ? state.gregorNpc.x : -7.5;
+  const gz = state.gregorNpc ? state.gregorNpc.z : 6.2;
+  const [wx, wz] = findSafeSpawnPos(gx + 5.0, gz + 2.5, 1.5);
+  const wy = getTerrainHeight(wx, wz);
+  state.px = wx; state.pz = wz; state.py = wy; state.smoothPy = wy;
+
+  beginCutscene(
+    'heart_split',
+    (cs) => {
+      cs.wx = wx; cs.wy = wy; cs.wz = wz;
+      cs.wojak = createWojakHumanoidRig(false);
+      cs.wojak.position.set(wx, wy, wz);
+      levelGroup.add(cs.wojak); cs.tempObjs.push(cs.wojak);
+      cs.wTorso = cs.wojak.getObjectByName('Torso');
+      cs.wArmL = cs.wojak.getObjectByName('ArmL');
+      cs.wArmR = cs.wojak.getObjectByName('ArmR');
+      cs.wLegL = cs.wojak.getObjectByName('LegL');
+
+      cs.shadowClone = createWojakHumanoidRig(true);
+      cs.shadowClone.position.set(wx, wy, wz);
+      cs.shadowClone.scale.setScalar(0.05);
+      cs.shadowClone.visible = false;
+      levelGroup.add(cs.shadowClone); cs.tempObjs.push(cs.shadowClone);
+
+      cs.redHalf = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), new THREE.MeshBasicMaterial({ color: 0xff221d }));
+      cs.grnHalf = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), new THREE.MeshBasicMaterial({ color: 0x22f068 }));
+      cs.redHalf.position.set(wx, wy + 1.65, wz); cs.grnHalf.position.set(wx, wy + 1.65, wz);
+      levelGroup.add(cs.redHalf, cs.grnHalf); cs.tempObjs.push(cs.redHalf, cs.grnHalf);
+
+      cs.splitLight = new THREE.PointLight(0xff241e, 0, 26, 1.2);
+      cs.splitLight.position.set(wx, wy + 2.2, wz);
+      levelGroup.add(cs.splitLight); cs.tempObjs.push(cs.splitLight);
+
+      cs.splitFired = false; cs.spawnedBoss = false;
+      window.DoomAudio?.sfxBFG?.();
+      setCinemaSub('The 4chan Heart convulses inside Wojak\'s chest...', 'crimson');
+    },
+    (cs, dt) => {
+      const t = cs.t;
+      const chestP = new THREE.Vector3(cs.wx, cs.wy + 1.35, cs.wz);
+
+      // Part 1 (0 -> 3.0s): Time slows; Wojak drops to one knee clutching his chest as red & green lightning crackles!
+      const kneel = Math.min(1, t / 1.5);
+      cs.wojak.position.y = cs.wy - kneel * 0.42;
+      if (cs.wTorso) cs.wTorso.rotation.x = kneel * 0.48;
+      if (cs.wArmL) { cs.wArmL.rotation.x = -kneel * 1.15; cs.wArmL.rotation.z = kneel * 0.65; }
+      if (cs.wArmR) { cs.wArmR.rotation.x = -kneel * 1.15; cs.wArmR.rotation.z = -kneel * 0.65; }
+      if (cs.wLegL) cs.wLegL.rotation.x = -kneel * 1.05;
+
+      // Rapid red & green lightning arcs + chromatic aberration pulses!
+      if (Math.random() < dt * (t > 2.5 ? 24 : 12)) {
+        const randP = new THREE.Vector3(
+          cs.wx + (Math.random() - 0.5) * 6.5,
+          cs.wy + 0.5 + Math.random() * 3.8,
+          cs.wz + (Math.random() - 0.5) * 6.5
+        );
+        spawnLightningArc(chestP, randP, Math.random() < 0.52 ? 0xff2620 : 0x22f068, 0.24);
+      }
+      state.chromaFlash = Math.max(state.chromaFlash, t > 2.0 ? (0.45 + Math.abs(Math.sin(t * 22)) * 0.55) : 0.22);
+      cs.splitLight.intensity = 4 + Math.sin(t * 18) * 4 + (t > 3.0 ? 8 : 0);
+
+      // Part 2 (3.0s): Violent Heart Split! Red & green halves tear apart, DARK WOJAK rips outward!
+      if (t >= 3.0 && !cs.splitFired) {
+        cs.splitFired = true;
+        cs.shadowClone.visible = true;
+        state.shockWave = 1.0;
+        addTrauma(1.0);
+        window.DoomAudio?.sfxBFG?.();
+        spawnInkBurst(cs.wx, cs.wy + 1.5, cs.wz, 0xff221d, 48, 13);
+        spawnInkBurst(cs.wx, cs.wy + 1.5, cs.wz, 0x22f068, 36, 11);
+        addGroundCrackDecal(cs.wx, cs.wy, cs.wz, 7.5);
+        setCinemaSub('DARK WOJAK — THE SHADOW SELF — TEARS FREE!', 'crimson');
+      }
+
+      if (t >= 3.0) {
+        const p2 = Math.min(1, (t - 3.0) / 2.6);
+        const ease2 = 1 - Math.pow(1 - p2, 3);
+        const targetZ = cs.wz - 11.5;
+        const curZ = cs.wz + (targetZ - cs.wz) * ease2;
+        const arcY = Math.sin(p2 * Math.PI) * 2.8;
+        cs.shadowClone.position.set(cs.wx, getTerrainHeight(cs.wx, curZ) + arcY, curZ);
+        cs.shadowClone.scale.setScalar(0.15 + ease2 * 1.13);
+        cs.shadowClone.rotation.y = Math.PI;
+        cs.redHalf.position.set(cs.wx, cs.wy + 1.8 + arcY, curZ);
+        cs.grnHalf.position.set(cs.wx, cs.wy + 1.45, cs.wz);
+        if (Math.random() < dt * 16) {
+          spawnLightningArc(new THREE.Vector3(cs.wx, cs.wy + 1.5, cs.wz), new THREE.Vector3(cs.wx, cs.wy + 1.9, curZ), 0xff241e, 0.2);
+          spawnMotionTrail(cs.wx, cs.wy + 1.5 + arcY, curZ, 1.3, 2.2, 1.0, 0x8a0808, 0.32);
+        }
+        state.realmTarget = 0.78;
+      }
+
+      // Dynamic camera: tight tremble on kneeling Wojak -> dramatic zoom-out framing BOTH Wojak & Dark Wojak!
+      const shake = (t > 2.6 && t < 4.8) ? 0.24 : 0.06;
+      const outP = Math.max(0, Math.min(1, (t - 2.8) / 2.6));
+      const easeOut = outP * outP * (3 - 2 * outP);
+      camera.fov = 62 + easeOut * 18;
+      camera.updateProjectionMatrix();
+      camera.position.set(
+        cs.wx + 4.8 + easeOut * 7.8 + (Math.random() - 0.5) * shake,
+        cs.wy + 2.2 + easeOut * 2.6 + (Math.random() - 0.5) * shake,
+        cs.wz + 4.2 - easeOut * 6.5
+      );
+      camera.lookAt(cs.wx, cs.wy + 1.7, cs.wz - easeOut * 6.2);
+      state.realmMode += (state.realmTarget - state.realmMode) * Math.min(1, dt * 2.5);
+      inkPass.uniforms.uRealmMode.value = state.realmMode;
+    },
+    (cs) => {
+      camera.fov = 75;
+      camera.updateProjectionMatrix();
+      state.chromaFlash = 0; state.shockWave = 0;
+      const [bx, bz] = findSafeSpawnPos(cs.wx, cs.wz - 11.5, 1.6);
+      spawnDarkWojakBoss(bx, bz);
+      showAlert('SECRET FINAL BOSS: DARK WOJAK — SURPASS YOURSELF!');
+    },
+    8.4
+  );
+}
+
+// CUTSCENE 7: SECRET TRUE ENDING ("NEW YEAR, NEW ME" — PULL RED-HEART GREATSWORD, RAISE TO SKY, DAYLIGHT DAWN! 12.6s)
+function playTrueEndingCutscene(sx, sz) {
+  const gy = getTerrainHeight(sx, sz);
+  beginCutscene(
+    'true_ending',
+    (cs) => {
+      cs.sx = sx; cs.sy = gy; cs.sz = sz;
+      window.DoomAudio?.setBossMode(false);
+      window.DoomAudio?.setAwakenedMusic?.(false);
+      window.DoomAudio?.sfxVictory?.();
+
+      // Plant the Red-Heart Greatsword upright in the dissipating crimson/emerald sparks!
+      cs.sword = createRedHeartGreatswordMesh();
+      cs.sword.scale.setScalar(1.18);
+      cs.sword.position.set(sx, gy + 1.55, sz);
+      cs.sword.rotation.set(Math.PI, 0, 0.06); // Blade plunged downward into ground!
+      levelGroup.add(cs.sword); cs.tempObjs.push(cs.sword);
+
+      // 3D Hero Wojak walks up from 5m back, pulls sword, and raises it high above his head!
+      cs.wojak = createWojakHumanoidRig(false);
+      cs.startZ = sz + 5.2;
+      cs.wojak.position.set(sx, getTerrainHeight(sx, cs.startZ), cs.startZ);
+      levelGroup.add(cs.wojak); cs.tempObjs.push(cs.wojak);
+      cs.wArmL = cs.wojak.getObjectByName('ArmL');
+      cs.wArmR = cs.wojak.getObjectByName('ArmR');
+      cs.wLegL = cs.wojak.getObjectByName('LegL');
+      cs.wLegR = cs.wojak.getObjectByName('LegR');
+      cs.wHead = cs.wojak.getObjectByName('Head');
+
+      // Golden-green dawn sunbeams breaking down from the clearing sky!
+      cs.beams = [];
+      const bGeo = new THREE.CylinderGeometry(1.1, 4.4, 95, 14, 1, true);
+      const bMat = new THREE.MeshBasicMaterial({ color: 0xf6e69a, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false, fog: false });
+      const bMatG = new THREE.MeshBasicMaterial({ color: 0x62f598, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false, fog: false });
+      [[-3.5, -2.5, 0.08], [3.8, -1.8, -0.07], [0, 0, 0], [-1.5, 2.8, 0.05], [2.4, 2.2, -0.06]].forEach(([ox, oz, tilt], idx) => {
+        const bm = new THREE.Mesh(bGeo, idx % 2 === 0 ? bMat : bMatG);
+        bm.position.set(sx + ox, gy + 45, sz + oz);
+        bm.rotation.z = tilt;
+        levelGroup.add(bm); cs.tempObjs.push(bm); cs.beams.push(bm);
+      });
+      cs.beamMat = bMat; cs.beamMatG = bMatG;
+
+      cs.dawnLight = new THREE.PointLight(0xfff0b2, 0.5, 40, 1.1);
+      cs.dawnLight.position.set(sx, gy + 6.5, sz);
+      levelGroup.add(cs.dawnLight); cs.tempObjs.push(cs.dawnLight);
+
+      cs.pulled = false; cs.raised = false; cs.unlockedBadge = false;
+      spawnInkBurst(sx, gy + 1.8, sz, 0xff2620, 40, 9);
+      spawnInkBurst(sx, gy + 1.8, sz, 0x22f068, 40, 9);
+      setCinemaSub('Dark Wojak dissolves into red and green sparks...', 'gold');
+    },
+    (cs, dt) => {
+      const t = cs.t;
+
+      // Phase 1 (0 -> 3.4s): Wojak walks solemnly toward the planted Red-Heart Greatsword
+      const walkP = Math.min(1, t / 3.4);
+      const easeW = walkP * walkP * (3 - 2 * walkP);
+      const wz = cs.startZ + ((cs.sz + 0.95) - cs.startZ) * easeW;
+      const wy = getTerrainHeight(cs.sx, wz);
+      cs.wojak.position.set(cs.sx, wy, wz);
+      if (walkP < 1) {
+        if (cs.wLegL) cs.wLegL.rotation.x = Math.sin(t * 6.0) * 0.42;
+        if (cs.wLegR) cs.wLegR.rotation.x = -Math.sin(t * 6.0) * 0.42;
+      } else {
+        if (cs.wLegL) cs.wLegL.rotation.x = damp(cs.wLegL.rotation.x, 0, 10, dt);
+        if (cs.wLegR) cs.wLegR.rotation.x = damp(cs.wLegR.rotation.x, 0, 10, dt);
+      }
+
+      // Phase 2 (3.4 -> 5.4s): Wojak pulls the Red-Heart Greatsword free & raises it skyward!
+      if (t >= 3.4 && !cs.pulled) {
+        cs.pulled = true;
+        window.DoomAudio?.sfxGreenCandle?.();
+        spawnInkBurst(cs.sx, cs.sy + 1.4, cs.sz, 0xf6c945, 32, 9);
+        spawnPixelHearts(cs.sx, cs.sy + 1.6, cs.sz, 12, 0x36ff80);
+      }
+      if (t >= 3.4) {
+        const liftP = Math.min(1, (t - 3.4) / 2.2);
+        const easeL = 1 - Math.pow(1 - liftP, 3);
+        if (cs.wArmL) cs.wArmL.rotation.x = damp(cs.wArmL.rotation.x, -Math.PI * 0.96, 8, dt);
+        if (cs.wArmR) cs.wArmR.rotation.x = damp(cs.wArmR.rotation.x, -Math.PI * 0.96, 8, dt);
+        if (cs.wHead) cs.wHead.rotation.x = damp(cs.wHead.rotation.x, 0.35, 6, dt);
+        cs.sword.position.set(cs.sx, wy + 1.65 + easeL * 1.95, wz - 0.35 * (1 - easeL));
+        cs.sword.rotation.set(Math.PI * (1 - easeL), t * 0.45, 0);
+      }
+
+      // Phase 3 (5.4 -> 12.6s): Golden-green sunbeams pierce the dark clouds + dawn lens flare + iconic line!
+      if (t >= 5.2 && !cs.raised) {
+        cs.raised = true;
+        state.realmTarget = -2.0; // Radiant bright daylight dawn!
+        if (dawnFlareOverlay) { dawnFlareOverlay.hidden = false; dawnFlareOverlay.classList.add('is-on'); }
+        window.DoomAudio?.sfxVictory?.();
+        spawnInkBurst(cs.sx, cs.sy + 4.2, cs.sz, 0xf6c945, 55, 14);
+        spawnPixelHearts(cs.sx, cs.sy + 3.2, cs.sz, 16, 0x36ff80);
+        setCinemaSub('WOJAK: "New year, new me... I finally did it. I surpassed myself."', 'gold');
+      }
+      if (t >= 9.6 && !cs.unlockedBadge) {
+        cs.unlockedBadge = true;
+        setCinemaSub('You finally got this narrative.', 'gold');
+        showAchievement('[SECRET ENDING: NEW YEAR, NEW ME]', 'You finally got this narrative.');
+      }
+
+      if (t >= 4.8) {
+        const dawnP = Math.min(1, (t - 4.8) / 3.8);
+        cs.beamMat.opacity = dawnP * 0.34;
+        cs.beamMatG.opacity = dawnP * 0.22;
+        cs.dawnLight.intensity = 1.5 + dawnP * 18.0;
+        if (Math.random() < dt * 8) spawnPixelHearts(cs.sx, cs.sy + 2.0, cs.sz, 2, 0xf6c945);
+      }
+
+      // Heroic slow low-angle orbital camera tilting skyward around Wojak & the raised greatsword!
+      const orbitP = Math.min(1, t / 11.8);
+      const ang = -0.35 + orbitP * 2.4;
+      const rad = 6.2 - Math.min(1, t / 5.5) * 1.1;
+      const camY = cs.sy + 1.85 - Math.min(1, Math.max(0, (t - 3.6) / 3.0)) * 0.72;
+      camera.fov = 68 - Math.min(1, t / 6.0) * 10;
+      camera.updateProjectionMatrix();
+      camera.position.set(cs.sx + Math.sin(ang) * rad, camY, cs.sz + Math.cos(ang) * rad);
+      camera.lookAt(cs.sx, cs.sy + 1.85 + Math.max(0, (t - 3.6) / 4.0) * 2.1, cs.sz);
+
+      state.realmMode += (state.realmTarget - state.realmMode) * Math.min(1, dt * 1.4);
+      inkPass.uniforms.uRealmMode.value = state.realmMode;
+    },
+    () => {
+      camera.fov = 75;
+      camera.updateProjectionMatrix();
+      if (dawnFlareOverlay) { dawnFlareOverlay.classList.remove('is-on'); dawnFlareOverlay.hidden = true; }
+      state.trueEndingUnlocked = true;
+      state.questStage = 10;
+      state.realmTarget = -1.65;
+      showAchievement('[SECRET ENDING: NEW YEAR, NEW ME]', 'You finally got this narrative.');
+      showCinematicBanner('You finally got this narrative.', 7000, true);
+    },
+    12.6
+  );
+}
+
 function openSisyphusTruceDialogue(sisEnemy) {
   if (state.mode !== 'playing') return;
+  if (sisEnemy?.boulderTeleRing) { levelGroup.remove(sisEnemy.boulderTeleRing); sisEnemy.boulderTeleRing = null; }
   bossBarWrap.hidden = true;
   state.bossAwake = false;
   window.DoomAudio?.setBossMode(false);
@@ -3254,12 +3860,60 @@ function openGregorDialogue() {
       ],
       onComplete: () => startPepeSecretCutscene()
     });
+  } else if (state.questStage === 7) {
+    startStepDialogue({
+      stageTag: 'POST-GAME EXPANSION // STEP 1',
+      title: 'TAMING THE GREEN CANDLE',
+      preview: '<b>Objective:</b> Defeat valley mobs to increase <b>Green Candle</b> damage (+0% / +70%). Each kill grants <b>+3 flat damage</b> permanently.',
+      steps: [
+        { speaker: 'GREGOR // THE BED BUG', text: '"You carry Pepe\'s true legacy now, Wojak, and you have unlocked the <b>Green Candle</b> ability. However, raw power without mastery is dangerous. Go out into the valley and defeat random mobs to channel the 4chan Heart—empower your Green Candle damage by <b>+70%</b> before you depart!"' }
+      ],
+      onComplete: () => {
+        state.questStage = 8;
+        showAlert('QUEST: DEFEAT VALLEY MOBS TO EMPOWER GREEN CANDLE (+0% / +70%)');
+        updateQuestHUD(); updateHUD();
+        state.mode = 'playing'; safePointerLock();
+      }
+    });
+  } else if (state.questStage === 8 && state.greenCandleBonus < GREEN_CANDLE_TARGET_BONUS) {
+    const gcPct = Math.min(70, Math.round((state.greenCandleBonus / GREEN_CANDLE_BASE_DMG) * 100));
+    startStepDialogue({
+      stageTag: 'TRAINING IN PROGRESS',
+      title: `TAMING THE GREEN CANDLE (+${gcPct}% / +70%)`,
+      preview: `<b>Objective:</b> Defeat valley mobs to empower Green Candle (<b>+${gcPct}% / +70%</b>).`,
+      steps: [
+        { speaker: 'GREGOR // THE BED BUG', text: `"Your Green Candle stands at <b>+${gcPct}%</b>. Keep hunting random mobs across the valley until it reaches <b>+70%</b>, then return to me."` }
+      ],
+      onComplete: () => { state.mode = 'playing'; safePointerLock(); }
+    });
+  } else if (state.questStage === 8 && state.greenCandleBonus >= GREEN_CANDLE_TARGET_BONUS) {
+    startStepDialogue({
+      stageTag: 'POST-GAME EXPANSION // STEP 2',
+      title: 'THE QUARREL & THE HEART-SPLIT',
+      preview: '<b>WARNING:</b> The 4chan Heart is destabilizing...',
+      steps: [
+        { speaker: 'GREGOR // THE BED BUG', text: '"Stop, Wojak... I have a terrible feeling about your heart. The 4chan Heart was never meant to absorb this much raw energy—you have grown far too strong, and the market\'s polarity is destabilizing!"' },
+        { speaker: 'WOJAK', text: '"That\'s not true, Gregor! I am in complete control of this power. I did this to protect the valley!"' },
+        { speaker: 'GREGOR // THE BED BUG', text: '"No! Look at your chest—the bear\'s residual FUD is reacting with Pepe\'s heart!"' }
+      ],
+      onComplete: () => playHeartSplitCutscene()
+    });
+  } else if (state.questStage === 9) {
+    startStepDialogue({
+      stageTag: 'SECRET FINAL BOSS',
+      title: 'DARK WOJAK — THE SHADOW SELF',
+      preview: '<b>Objective:</b> Defeat <b>DARK WOJAK</b> and watch out for his 5-second <b>Red Candle Eruption</b>!',
+      steps: [
+        { speaker: 'GREGOR // THE BED BUG', text: '"Your shadow twin carries 3x Bobo\'s vitality and unleashes Red Candle Eruptions every 5 seconds! Use your empowered <b>Green Candle [Q]</b> and surpass yourself!"' }
+      ],
+      onComplete: () => { state.mode = 'playing'; safePointerLock(); }
+    });
   } else {
     startStepDialogue({
-      stageTag: '101% MASTER OF THE MARKET',
-      title: 'THE LEGACY OF PEPE',
-      preview: '<b>101% COMPLETE:</b> Enter Gate 2027 or battle respawning Bobo.',
-      steps: [{ speaker: 'GREGOR // THE BED BUG', text: '"You have beaten this market 101%, Wojak. Step through the Gate of 2027 whenever you wish—or test your <b>Green Candle [Q]</b> whenever Bobo dares return."' }],
+      stageTag: 'SECRET ENDING // NEW YEAR, NEW ME',
+      title: 'YOU FINALLY GOT THIS NARRATIVE',
+      preview: '<b>[SECRET ENDING: NEW YEAR, NEW ME]</b> unlocked! Step through Gate 2027 whenever you wish.',
+      steps: [{ speaker: 'GREGOR // THE BED BUG', text: '"You surpassed even your own shadow, Wojak. The clouds have broken—step into 2027 whenever you are ready."' }],
       onComplete: () => { state.mode = 'playing'; safePointerLock(); }
     });
   }
@@ -3284,20 +3938,24 @@ function triggerSisyphusBoulder() {
   updateHUD();
 }
 
-// Secret Post-Game Ability: GREEN CANDLE ([Q] — Massive Emerald Buy-Candlesticks erupt from ground!)
+// Secret Post-Game Ability: GREEN CANDLE ([Q] — Empowered via Valley Training +3 flat dmg per kill up to +70%!)
 const greenCandleBodyGeo = new THREE.BoxGeometry(1.5, 9.0, 1.5);
 const greenCandleWickGeo = new THREE.BoxGeometry(0.28, 12.6, 0.28);
 const greenCandleMat = new THREE.MeshBasicMaterial({ color: 0x1ee862 });
 const greenCandleWickMat = new THREE.MeshBasicMaterial({ color: 0xa6ffbe });
+const redCandleMat = new THREE.MeshBasicMaterial({ color: 0xf0221c });
+const redCandleWickMat = new THREE.MeshBasicMaterial({ color: 0xffa6a0 });
+
 function triggerGreenCandle() {
   if (state.mode !== 'playing' || !state.hasGreenCandle || state.candleCD > 0) return;
-  state.candleCD = 5.5;
+  state.candleCD = 5.2;
   window.DoomAudio?.sfxGreenCandle?.();
-  state.shake = 0.14;
+  addTrauma(0.48);
+  state.shockWave = 0.55;
   const fx = -Math.sin(state.yaw), fz = -Math.cos(state.yaw);
   const rx = Math.cos(state.yaw), rz = -Math.sin(state.yaw);
+  const dmg = GREEN_CANDLE_BASE_DMG + state.greenCandleBonus;
 
-  // Erupt 5 towering emerald buy-candlesticks in a surging bull-market formation ahead of Wojak!
   const offsets = [
     [0, 5.2, 0.9], [-2.4, 8.2, 1.05], [2.4, 8.2, 1.05], [-4.2, 12.2, 1.25], [4.2, 12.2, 1.25], [0, 13.5, 1.45]
   ];
@@ -3315,23 +3973,90 @@ function triggerGreenCandle() {
     grp.scale.set(1, hScale, 1);
     levelGroup.add(grp);
     state.greenCandles.push({ grp, baseY: gy, targetY: gy, hScale, age: -idx * 0.045, life: 2.2 });
-    spawnInkBurst(cx, gy + 1.5, cz, 0x22f068, 10, 9);
+    spawnInkBurst(cx, gy + 1.5, cz, 0x22f068, 12, 10);
+    spawnPixelHearts(cx, gy + 1.4, cz, 2, 0x36ff80);
+    if (idx % 2 === 0) addGroundCrackDecal(cx, gy, cz, 3.6);
 
-    // Heavy AoE damage to all enemies near erupting Green Candles!
     state.enemies.forEach((en) => {
       if (!en.alive || hitSet.has(en)) return;
-      if (Math.hypot(en.x - cx, en.z - cz) < en.radius + 4.4) {
+      if (Math.hypot(en.x - cx, en.z - cz) < en.radius + 4.6) {
         hitSet.add(en);
         en.vx += fx * 14; en.vz += fz * 14;
-        en.aiState = 'STAGGER'; en.stateT = 0.7;
-        damageEnemy(en, 380, true);
+        en.squash = 0.72; en.squashVel = 4.2;
+        if (!en.isBoss) { en.aiState = 'STAGGER'; en.stateT = 0.65; }
+        state.hitstop = Math.max(state.hitstop, 0.055);
+        damageEnemy(en, dmg, true);
       }
     });
   });
   fxOverlay.style.boxShadow = 'inset 0 0 120px rgba(34, 240, 104, 0.48)';
   setTimeout(() => { fxOverlay.style.boxShadow = 'none'; }, 380);
-  popKillText('GREEN CANDLE ERUPTION!');
+  popKillText(state.greenCandleBonus > 0 ? `GREEN CANDLE (+${Math.round((state.greenCandleBonus / GREEN_CANDLE_BASE_DMG) * 100)}%)!` : 'GREEN CANDLE ERUPTION!');
   updateHUD();
+}
+
+// Dark Wojak Signature Skill (Every 5.0s): RED CANDLE ERUPTION (Inverted Crimson Sell-Candlesticks!)
+function triggerRedCandleEruption(caster) {
+  window.DoomAudio?.sfxBFG?.();
+  addTrauma(0.82);
+  state.chromaFlash = Math.max(state.chromaFlash, 0.58);
+  state.shockWave = Math.max(state.shockWave, 0.52);
+  const dx = state.px - caster.x, dz = state.pz - caster.z;
+  const dist = Math.hypot(dx, dz) || 1;
+  const fx = dx / dist, fz = dz / dist;
+  const rx = -fz, rz = fx;
+  const offsets = [
+    [0, 4.5, 0.95], [-2.5, 8.0, 1.15], [2.5, 8.0, 1.15],
+    [0, 11.5, 1.35], [-3.6, 14.5, 1.4], [3.6, 14.5, 1.4]
+  ];
+  offsets.forEach(([side, fwd, hScale], idx) => {
+    const cx = caster.x + fx * fwd + rx * side;
+    const cz = caster.z + fz * fwd + rz * side;
+    const gy = getTerrainHeight(cx, cz);
+    const grp = new THREE.Group();
+    const body = new THREE.Mesh(greenCandleBodyGeo, redCandleMat);
+    body.position.y = 4.5; grp.add(body);
+    const wick = new THREE.Mesh(greenCandleWickGeo, redCandleWickMat);
+    wick.position.y = 6.3; grp.add(wick);
+    grp.position.set(cx, gy - 9.5, cz);
+    grp.scale.set(1, hScale, 1);
+    levelGroup.add(grp);
+    state.redCandles.push({ grp, x: cx, baseY: gy, z: cz, hScale, age: -idx * 0.06, life: 2.3, hitPlayer: false, dmg: 34 });
+    spawnInkBurst(cx, gy + 1.5, cz, 0xff221c, 12, 10);
+    if (idx % 2 === 0) addGroundCrackDecal(cx, gy, cz, 3.8);
+    spawnLightningArc(new THREE.Vector3(caster.x, caster.y + 2.0, caster.z), new THREE.Vector3(cx, gy + 2.8, cz), 0xff241e, 0.28);
+  });
+  popKillText('DARK WOJAK — RED CANDLE ERUPTION!');
+}
+
+// Sisyphus Super Attack: BOULDER THROW (High-speed 3D boulder hurled directly at Wojak!)
+function throwSisyphusBoulder(sis) {
+  window.DoomAudio?.sfxBFG?.();
+  addTrauma(0.36);
+  const bm = cloneStylized3D('prop_sisyphus_boulder', 0.028);
+  const leadT = Math.min(0.65, Math.hypot(state.px - sis.x, state.pz - sis.z) / 27);
+  const tx = state.px + state.vx * leadT * 0.45;
+  const tz = state.pz + state.vz * leadT * 0.45;
+  const dx = tx - sis.x, dz = tz - sis.z;
+  const dl = Math.hypot(dx, dz) || 1;
+  const dirX = dx / dl, dirZ = dz / dl;
+  const sx = sis.x + dirX * 2.2, sz = sis.z + dirZ * 2.2;
+  const sy = sis.y + 2.6;
+  bm.position.set(sx, sy, sz);
+  bm.scale.setScalar(1.25);
+  levelGroup.add(bm);
+  if (sis.j.boulderPivot) {
+    sis.j.boulderPivot.visible = false;
+    sis.boulderReformT = 1.9;
+  }
+  sis.squash = 1.24; sis.squashVel = -3.8;
+  state.enemyBoulders.push({
+    mesh: bm, x: sx, y: sy, z: sz,
+    vx: dirX * 27.5, vy: 2.8, vz: dirZ * 27.5,
+    life: 3.0, dmg: 36, trailT: 0
+  });
+  spawnInkBurst(sx, sy, sz, 0xf6c945, 16, 9);
+  popKillText('SISYPHUS — BOULDER THROW!');
 }
 
 // Falling Crimson Red Candlestick Meteor (Bobo & FUD-Golem!)
@@ -3525,6 +4250,10 @@ function damageEnemy(enemy, dmg, bypassShield = false) {
   }
   enemy.hp -= dmg;
   enemy.alerted = true;
+  // Elastic procedural squash & stretch impact feedback + micro trauma shake!
+  enemy.squash = 0.78;
+  enemy.squashVel = 3.6;
+  addTrauma(dmg >= 90 ? 0.24 : 0.10);
   // Alert nearby allies within 16m when taking gunfire!
   for (const ally of state.enemies) {
     if (ally.alive && !ally.alerted && Math.hypot(ally.x - enemy.x, ally.z - enemy.z) < 16) ally.alerted = true;
@@ -3541,6 +4270,8 @@ function damageEnemy(enemy, dmg, bypassShield = false) {
   // Special Skill: NAGA FANG — 20% chance on hit to slow enemy & spin uncontrollably in place!
   if (state.hasNagaFang && enemy.spinStunT <= 0 && Math.random() < 0.20) {
     enemy.spinStunT = enemy.isBoss ? 1.5 : 2.3;
+    state.hitstop = Math.max(state.hitstop, 0.045);
+    addTrauma(0.20);
     popKillText('NAGA FANG · SPIN STUN');
   }
 
@@ -3587,6 +4318,19 @@ function damageEnemy(enemy, dmg, bypassShield = false) {
     if (enemy.isBoss || enemy.miniBoss) popKillText(`${enemy.name} SLAIN`);
     if (!enemy.isBoss && Math.random() < 0.34) spawnPickup('ammo', enemy.x, enemy.y, enemy.z);
 
+    // Post-Game Training Quest ("Taming the Green Candle"): +3 flat damage per random mob killed up to +70%!
+    if (state.questStage === 8 && !enemy.isBoss && !enemy.miniBoss && state.greenCandleBonus < GREEN_CANDLE_TARGET_BONUS) {
+      state.greenCandleBonus = Math.min(GREEN_CANDLE_TARGET_BONUS, state.greenCandleBonus + 3);
+      const pct = Math.min(70, Math.round((state.greenCandleBonus / GREEN_CANDLE_BASE_DMG) * 100));
+      spawnPixelHearts(enemy.x, enemy.y + 1.4, enemy.z, 3, 0x36ff80);
+      popKillText(`GREEN CANDLE +3 DMG (+${pct}% / +70%)`);
+      if (state.greenCandleBonus >= GREEN_CANDLE_TARGET_BONUS) {
+        window.DoomAudio?.sfxJackpot();
+        showAlert('GREEN CANDLE EMPOWERED (+70%) — RETURN TO GREGOR [?]');
+      }
+      updateQuestHUD();
+    }
+
     if (enemy.kind === 'ouroboros') {
       state.ouroKilled += 1;
       // Drop Naga Fang weapon/artifact from Ouroboros (40% drop or guaranteed by 3rd kill!)
@@ -3608,6 +4352,7 @@ function damageEnemy(enemy, dmg, bypassShield = false) {
       updateQuestHUD();
     } else if (enemy.kind === 'sisyphus') {
       // Quest 1 Sisyphus Defeat -> +Extra Armor, Sisyphus's Sphere [G], despawns cleanly!
+      if (enemy.boulderTeleRing) { levelGroup.remove(enemy.boulderTeleRing); enemy.boulderTeleRing = null; }
       state.sisyphus1Defeated = true;
       state.armor = Math.min(100, state.armor + 60);
       state.hasBoulder = true;
@@ -3626,6 +4371,16 @@ function damageEnemy(enemy, dmg, bypassShield = false) {
       window.DoomAudio?.sfxJackpot();
       state.armor = Math.min(100, state.armor + 30);
       showAlert(`${enemy.name} DEFEATED · +30 ARMOR`);
+    } else if (enemy.kind === 'dark_wojak') {
+      bossBarWrap.hidden = true;
+      state.bossAwake = false;
+      window.DoomAudio?.setBossMode(false);
+      window.DoomAudio?.setAwakenedMusic?.(false);
+      if (enemy.qMarker) levelGroup.remove(enemy.qMarker);
+      levelGroup.remove(enemy.root);
+      const idx = state.enemies.indexOf(enemy);
+      if (idx >= 0) state.enemies.splice(idx, 1);
+      playTrueEndingCutscene(enemy.x, enemy.z);
     } else if (enemy.kind === 'bobo' || enemy.isBoss) {
       bossBarWrap.hidden = true;
       state.bossAwake = false;
@@ -3671,7 +4426,7 @@ function hurtPlayer(dmg, isPoison = false) {
 
   state.hp = Math.max(0, state.hp - dmg);
   if (!isPoison) {
-    state.shake = 0.11;
+    addTrauma(Math.min(0.55, 0.24 + dmg * 0.006));
     window.DoomAudio?.sfxHurt();
     fxOverlay.style.boxShadow = 'inset 0 0 130px rgba(0, 0, 0, 0.94)';
     setTimeout(() => { fxOverlay.style.boxShadow = 'none'; }, 145);
@@ -3681,11 +4436,19 @@ function hurtPlayer(dmg, isPoison = false) {
 }
 
 // =========================================================================
-// 15-FPS SPIDER-VERSE RIGGED ANIMATION FOR ALL 7 MEME ENEMIES!
+// ULTRA-SMOOTH 60-FPS INTERPOLATED ANIMATION + PROCEDURAL SQUASH & STRETCH!
 // =========================================================================
 function poseEnemy3D(e, dt) {
   const j = e.j;
-  const qt = Math.floor(e.animT * 15) / 15;
+  const t = e.animT;
+
+  // Elastic spring-damped squash & stretch deformation on hits, throws, slams & jumps!
+  const kSpring = 110, kDamp = 12;
+  const force = (1.0 - (e.squash ?? 1.0)) * kSpring - (e.squashVel ?? 0) * kDamp;
+  e.squashVel = (e.squashVel ?? 0) + force * dt;
+  e.squash = Math.max(0.62, Math.min(1.42, (e.squash ?? 1.0) + e.squashVel * dt));
+  const invSq = 1.0 / Math.sqrt(e.squash);
+  e.mesh.scale.set(e.scale * invSq, e.scale * e.squash, e.scale * invSq);
 
   if (e.aiState === 'DEAD') {
     e.deathFall = Math.min(1, e.deathFall + dt * 3.4);
@@ -3695,59 +4458,68 @@ function poseEnemy3D(e, dt) {
     return;
   }
 
-  if (j.gearL) j.gearL.rotation.x = qt * 4.5;
-  if (j.gearR) j.gearR.rotation.x = -qt * 4.5;
-  if (j.hammer) j.hammer.rotation.y = Math.sin(qt * 28) * (e.aiState === 'TELEGRAPH' ? 0.95 : 0.45);
-  if (j.wires) j.wires.rotation.z = Math.sin(qt * 5.2) * 0.08;
+  if (j.gearL) j.gearL.rotation.x += dt * 4.5;
+  if (j.gearR) j.gearR.rotation.x -= dt * 4.5;
+  if (j.hammer) j.hammer.rotation.y = damp(j.hammer.rotation.y, Math.sin(t * 24) * (e.aiState === 'TELEGRAPH' ? 0.95 : 0.42), 18, dt);
+  if (j.wires) j.wires.rotation.z = Math.sin(t * 5.2) * 0.08;
   if (j.ringPivot) {
-    j.ringPivot.rotation.x -= dt * (e.aiState === 'CHASE' ? 7.8 : 2.8);
-    e.root.position.y = e.y;
+    const rollSpd = e.aiState === 'CHASE' ? 8.6 : (e.aiState === 'PATROL' ? 4.2 : 1.4);
+    j.ringPivot.rotation.x -= dt * rollSpd;
+    e.root.position.y = e.y + (e.aiState === 'CHASE' ? Math.abs(Math.sin(t * 9.0)) * 0.08 : 0);
     return;
   }
   if (j.boulderPivot) {
-    j.boulderPivot.rotation.x -= dt * (e.aiState === 'CHASE' ? 3.2 : 1.9);
+    if (e.boulderReformT > 0) {
+      e.boulderReformT -= dt;
+      if (e.boulderReformT <= 0) {
+        j.boulderPivot.visible = true;
+        e.squash = 1.22; e.squashVel = -3.0;
+      }
+    }
+    const windup = e.aiState === 'BOULDER_WINDUP';
+    const targetBPosY = windup ? 1.55 : 0.0;
+    j.boulderPivot.position.y = damp(j.boulderPivot.position.y, targetBPosY, 12, dt);
+    j.boulderPivot.rotation.x -= dt * (windup ? 6.5 : (e.aiState === 'CHASE' ? 3.8 : 1.9));
   }
 
-  if (e.kind === 'slot') {
-    // Hovering Dopamine Slot-Machine bobs & pulls its red lever when attacking!
-    e.root.position.y = e.y + 0.5 + Math.sin(qt * 4.2) * 0.25;
-    if (j.armR) j.armR.rotation.x = e.aiState === 'ATTACK' ? 1.15 : (e.aiState === 'TELEGRAPH' ? -0.45 : 0);
-    return;
-  }
+  // Smoothly blend limb targets across all states (Anticipation -> Follow-Through -> Recovery!)
+  const moving = e.aiState === 'CHASE' || e.aiState === 'PATROL';
+  const freq = e.aiState === 'PATROL' ? 4.6 : (e.kind === 'dark_wojak' ? 11.2 : (e.isBoss ? 5.8 : 8.6));
+  const amp = e.aiState === 'PATROL' ? 0.52 : 1.0;
+  const swing = moving ? Math.sin(t * freq) * amp : Math.sin(t * 2.2) * 0.09;
+
+  let torsoX = moving ? 0.12 : 0.03;
+  let torsoZ = moving ? swing * 0.065 : 0;
+  let armLX = -swing * 0.54 - 0.20;
+  let armRX = swing * 0.54 - 0.20;
+  let legLX = swing * 0.62;
+  let legRX = -swing * 0.62;
 
   if (e.aiState === 'STAGGER') {
-    if (j.torso) j.torso.rotation.x = -0.34;
-    e.root.position.y = e.y;
-    return;
-  }
-  if (e.aiState === 'TELEGRAPH') {
-    if (j.torso) j.torso.rotation.x = -0.22;
-    if (j.armL) j.armL.rotation.x = -1.75;
-    if (j.armR) j.armR.rotation.x = -1.75;
-    e.root.position.y = e.y;
-    return;
-  }
-  if (e.aiState === 'ATTACK') {
-    if (j.torso) j.torso.rotation.x = 0.36;
-    if (j.armL) j.armL.rotation.x = 0.72;
-    if (j.armR) j.armR.rotation.x = 0.88;
-    e.root.position.y = e.y;
-    return;
+    torsoX = -0.36; armLX = -0.8; armRX = -0.8; legLX = 0; legRX = 0;
+  } else if (e.aiState === 'TELEGRAPH' || e.aiState === 'BOULDER_WINDUP' || e.aiState === 'CANDLE_WINDUP') {
+    // High-contrast anticipation wind-up pose!
+    torsoX = -0.30; armLX = -2.25; armRX = -2.25; legLX = 0.15; legRX = -0.15;
+  } else if (e.aiState === 'ATTACK') {
+    // Snappy follow-through slam/strike!
+    torsoX = 0.42; armLX = 0.85; armRX = 1.02;
   }
 
-  const moving = e.aiState === 'CHASE' || e.aiState === 'PATROL';
-  const freq = e.aiState === 'PATROL' ? 4.4 : (e.kind === 'alarm' ? 11.5 : (e.isBoss ? 5.6 : 8.5));
-  const swing = moving ? Math.sin(qt * freq) * (e.aiState === 'PATROL' ? 0.55 : 1.0) : Math.sin(qt * 2.2) * 0.1;
-  if (j.torso) { j.torso.rotation.x = moving ? 0.10 : 0.03; j.torso.rotation.z = moving ? swing * 0.07 : 0; }
-  if (j.legL) j.legL.rotation.x = swing * 0.60;
-  if (j.legR) j.legR.rotation.x = -swing * 0.60;
-  if (j.shinL) j.shinL.rotation.x = Math.max(0, -swing) * 0.52;
-  if (j.shinR) j.shinR.rotation.x = Math.max(0, swing) * 0.52;
-  if (j.armL) j.armL.rotation.x = -swing * 0.52 - 0.22;
-  if (j.armR) j.armR.rotation.x = swing * 0.52 - 0.22;
-  if (j.armL2) j.armL2.rotation.x = swing * 0.42 - 0.2;
-  if (j.armR2) j.armR2.rotation.x = -swing * 0.42 - 0.2;
-  e.root.position.y = e.y + (moving ? Math.abs(swing) * (e.isBoss ? 0.18 : 0.10) : 0);
+  const blend = (e.aiState === 'ATTACK') ? 24 : 13;
+  if (j.torso) {
+    j.torso.rotation.x = damp(j.torso.rotation.x, torsoX, blend, dt);
+    j.torso.rotation.z = damp(j.torso.rotation.z, torsoZ, 12, dt);
+  }
+  if (j.legL) j.legL.rotation.x = damp(j.legL.rotation.x, legLX, 14, dt);
+  if (j.legR) j.legR.rotation.x = damp(j.legR.rotation.x, legRX, 14, dt);
+  if (j.shinL) j.shinL.rotation.x = damp(j.shinL.rotation.x, Math.max(0, -swing) * 0.52, 14, dt);
+  if (j.shinR) j.shinR.rotation.x = damp(j.shinR.rotation.x, Math.max(0, swing) * 0.52, 14, dt);
+  if (j.armL) j.armL.rotation.x = damp(j.armL.rotation.x, armLX, blend, dt);
+  if (j.armR) j.armR.rotation.x = damp(j.armR.rotation.x, armRX, blend, dt);
+  if (j.armL2) j.armL2.rotation.x = damp(j.armL2.rotation.x, swing * 0.42 - 0.2, 12, dt);
+  if (j.armR2) j.armR2.rotation.x = damp(j.armR2.rotation.x, -swing * 0.42 - 0.2, 12, dt);
+  const bobH = moving ? Math.abs(swing) * (e.isBoss ? 0.18 : 0.11) : 0;
+  e.root.position.y = damp(e.root.position.y, e.y + bobH, 20, dt);
 }
 
 // =========================================================================
@@ -3878,11 +4650,17 @@ function launchOpenWorld(spawnKey = 'avenue') {
   state.hasGreenCandle = false; state.candleCD = 0;
   state.awakened = false; state.slowMoT = 0;
   state.boboSpawned = false; state.boboDefeatedOnce = false; state.boboRespawnT = 0;
-  state.completed101 = false; state.activeDialogueType = 'gregor'; state.cutscene = null;
+  state.completed101 = false; state.greenCandleBonus = 0; state.darkWojakSpawned = false; state.trueEndingUnlocked = false;
+  state.activeDialogueType = 'gregor'; state.cutscene = null;
   state.realmMode = 0; state.realmTarget = 0; state.candleRainT = 0;
+  state.chromaFlash = 0; state.shockWave = 0; state.trauma = 0;
   inkPass.uniforms.uRealmMode.value = 0;
+  inkPass.uniforms.uChroma.value = 0;
+  inkPass.uniforms.uShock.value = 0;
   gregorModal.hidden = true;
   if (cinemaOverlay) cinemaOverlay.hidden = true;
+  if (dawnFlareOverlay) { dawnFlareOverlay.classList.remove('is-on'); dawnFlareOverlay.hidden = true; }
+  if (achievementToast) achievementToast.hidden = true;
   if (cinematicBanner) cinematicBanner.hidden = true;
   activeDialogue = null;
   window.DoomAudio?.setAwakenedMusic?.(false);
@@ -3923,15 +4701,21 @@ function finishRun(won) {
     if (!prev || state.score > prev.score) localStorage.setItem(BEST_KEY, JSON.stringify({ score: state.score, time: state.time }));
   }
   document.getElementById('endKicker').textContent = won
-    ? (state.completed101 ? '101% TRUE COMPLETION · PEPE\'S LEGACY' : 'BEAR MARKET DEFEATED · GATE 2027')
+    ? (state.trueEndingUnlocked
+        ? '[SECRET ENDING: NEW YEAR, NEW ME]'
+        : (state.completed101 ? '101% TRUE COMPLETION · PEPE\'S LEGACY' : 'BEAR MARKET DEFEATED · GATE 2027'))
     : 'CONSUMED BY THE RED ABYSS';
   document.getElementById('endTitle').innerHTML = won
-    ? (state.completed101 ? 'MARKET BEATEN <em>101%.</em>' : 'WELCOME TO <em>2027.</em>')
+    ? (state.trueEndingUnlocked
+        ? 'NEW YEAR, <em>NEW ME.</em>'
+        : (state.completed101 ? 'MARKET BEATEN <em>101%.</em>' : 'WELCOME TO <em>2027.</em>'))
     : 'RUN IT <em>BACK.</em>';
   document.getElementById('endSub').textContent = won
-    ? (state.completed101
-        ? 'You awakened the 4chan Heart of Pepe, defeated Bobo, mastered the Green Candle, and reunited with Master Pepe in the shadows.'
-        : 'You awakened the 4chan Heart of Pepe, defeated Bobo, and stepped through the Gate of 2027. (Tip: Speak to Gregor after defeating Bobo for the 101% secret!)')
+    ? (state.trueEndingUnlocked
+        ? 'You finally got this narrative. You mastered the Green Candle, defeated Dark Wojak, and raised the Red-Heart Greatsword into the dawn.'
+        : (state.completed101
+            ? 'You awakened the 4chan Heart of Pepe, defeated Bobo, mastered the Green Candle, and reunited with Master Pepe in the shadows.'
+            : 'You awakened the 4chan Heart of Pepe, defeated Bobo, and stepped through the Gate of 2027. (Tip: Speak to Gregor after defeating Bobo for the 101% secret!)'))
     : 'The bear market overwhelmed you. Rise again, Wojak.';
   document.getElementById('endScore').textContent = String(state.score);
   document.getElementById('endTime').textContent = formatTime(state.time);
@@ -3939,7 +4723,7 @@ function finishRun(won) {
   const otherBtn = document.getElementById('playOtherMapBtn');
   otherBtn.textContent = state.spawnKey === 'alley' ? 'SPAWN AT PLAZA →' : 'SPAWN AT INK ALLEYS →';
   otherBtn.onclick = () => launchOpenWorld(state.spawnKey === 'alley' ? 'avenue' : 'alley');
-  document.getElementById('shareXBtn').href = `https://x.com/intent/tweet?text=${encodeURIComponent(`just ${state.completed101 ? 'beat the market 101%' : 'defeated Bobo and reached Gate 2027'} in NYNM (${state.score} pts · ${formatTime(state.time)}).\n\nnew year, new me. $NYNM @newyearnewmeX_`)}`;
+  document.getElementById('shareXBtn').href = `https://x.com/intent/tweet?text=${encodeURIComponent(`just unlocked ${state.trueEndingUnlocked ? '[SECRET ENDING: NEW YEAR, NEW ME] — You finally got this narrative.' : (state.completed101 ? '101% completion' : 'Gate 2027')} in NYNM (${state.score} pts · ${formatTime(state.time)}).\n\nnew year, new me. $NYNM @newyearnewmeX_`)}`;
   endScreen.hidden = false;
 }
 
@@ -4157,7 +4941,13 @@ function loop(now) {
     return;
   }
 
-  // UNIFIED 3D CINEMA CUTSCENE DIRECTOR (Sisyphus Arrival, Forge Eye, Bobo Summon, Awakening, Master Pepe 101%!)
+  // Update Chromatic Aberration & Radial Shockwave shader uniforms every frame (active in cutscenes & gameplay!)
+  state.chromaFlash = Math.max(0, state.chromaFlash - dt * 2.4);
+  state.shockWave = Math.max(0, state.shockWave - dt * 1.9);
+  inkPass.uniforms.uChroma.value = state.chromaFlash;
+  inkPass.uniforms.uShock.value = state.shockWave;
+
+  // UNIFIED 3D CINEMA CUTSCENE DIRECTOR (Sisyphus Arrival, Forge Eye, Bobo Summon, Awakening, Master Pepe 101%, Heart-Split, True Ending!)
   if (state.mode === 'cutscene' && state.cutscene) {
     const cs = state.cutscene;
     cs.t += dt;
@@ -4185,11 +4975,11 @@ function loop(now) {
   }
   if (state.hitstop > 0) { state.hitstop = Math.max(0, state.hitstop - dt); composer.render(); return; }
 
-  // Brief Slow-Motion Time Scale during Wojak's 30% HP Awakening!
+  // Brief 0.25x Slow-Motion Time Scale during Wojak's 30% HP Awakening!
   let simDt = dt;
   if (state.slowMoT > 0) {
     state.slowMoT = Math.max(0, state.slowMoT - dt);
-    simDt = dt * 0.28;
+    simDt = dt * 0.25;
   }
 
   state.time += simDt;
@@ -4228,14 +5018,14 @@ function loop(now) {
     return [chosen.x + (Math.random() - 0.5) * 6, chosen.z + (Math.random() - 0.5) * 6];
   };
 
-  // Quest 2 Ouroboros Respawner (keeps 7 scattered Ouroboros patrolling across districts!)
+  // Quest 2 Ouroboros Respawner (keeps 9 scattered Ouroboros patrolling across districts!)
   if (state.questStage === 2 && state.nagaShards < 10) {
     const liveOuro = state.enemies.filter((en) => en.alive && en.kind === 'ouroboros').length;
-    if (liveOuro < 7) {
+    if (liveOuro < 9) {
       state.ouroRespawnT += simDt;
-      if (state.ouroRespawnT >= 5.8) {
+      if (state.ouroRespawnT >= 3.6) {
         state.ouroRespawnT = 0;
-        const spot = pickDistributedNode(30, 105, 14);
+        const spot = pickDistributedNode(28, 108, 12);
         if (spot) {
           spawnEnemy('ouroboros', spot[0], spot[1]);
           state.totalEnemies = state.enemies.length;
@@ -4244,13 +5034,13 @@ function loop(now) {
     }
   }
 
-  // Living City Ambient District Respawner (maintains ~20 scattered patrolling mobs across all districts!)
+  // Restored High-Density Ambient District Respawner (maintains ~28 lively patrolling mobs across all 5 districts!)
   const liveAmbient = state.enemies.filter((en) => en.alive && !en.isBoss && !en.miniBoss).length;
-  if (liveAmbient < 20) {
+  if (liveAmbient < 28) {
     state.ambientRespawnT += simDt;
-    if (state.ambientRespawnT >= 6.5) {
+    if (state.ambientRespawnT >= 3.8) {
       state.ambientRespawnT = 0;
-      const spot = pickDistributedNode(34, 112, 15);
+      const spot = pickDistributedNode(30, 114, 13);
       if (spot) {
         const pool = ['doomer', 'ouroboros', 'acolyte', 'bear', 'doomer', 'ouroboros'];
         const kind = pool[Math.floor(Math.random() * pool.length)];
@@ -4268,7 +5058,7 @@ function loop(now) {
     }
   }
 
-  // Animate Erupting Secret Green Candles ([Q] Ability)!
+  // Animate Erupting Secret Green Candles ([Q] Ability) & Dark Wojak's Red Candle Eruptions!
   for (let i = state.greenCandles.length - 1; i >= 0; i--) {
     const gc = state.greenCandles[i];
     gc.age += simDt;
@@ -4285,6 +5075,30 @@ function loop(now) {
     if (gc.age >= gc.life) {
       levelGroup.remove(gc.grp);
       state.greenCandles.splice(i, 1);
+    }
+  }
+  for (let i = state.redCandles.length - 1; i >= 0; i--) {
+    const rc = state.redCandles[i];
+    rc.age += simDt;
+    if (rc.age < 0) continue;
+    if (rc.age < 0.26) {
+      const e = 1 - Math.pow(1 - rc.age / 0.26, 3);
+      rc.grp.position.y = (rc.baseY - 9.5) + e * 9.5;
+      if (!rc.hitPlayer && rc.age > 0.08 && Math.hypot(state.px - rc.x, state.pz - rc.z) < 2.6 && Math.abs(state.py - rc.baseY) < 4.5) {
+        rc.hitPlayer = true;
+        hurtPlayer(rc.dmg);
+        state.vy = 5.5;
+        addTrauma(0.58);
+      }
+    } else if (rc.age > rc.life - 0.45) {
+      const f = Math.min(1, (rc.age - (rc.life - 0.45)) / 0.45);
+      rc.grp.position.y = rc.baseY - f * 10.0;
+    } else {
+      rc.grp.position.y = rc.baseY;
+    }
+    if (rc.age >= rc.life) {
+      levelGroup.remove(rc.grp);
+      state.redCandles.splice(i, 1);
     }
   }
 
@@ -4441,11 +5255,16 @@ function loop(now) {
     finishRun(true); return;
   }
 
-  // Camera Height (Drops low during Snow Slide!), Strafe Tilt & Snow Footstep Audio!
+  // Camera Height, Strafe Tilt, & Dynamic Quadratic Trauma Shake System!
   const targetEye = state.sliding ? 0.92 : EYE_H;
   const targetTilt = state.sliding ? 0.085 : (-strafeInput * 0.032);
   state.strafeTilt += (targetTilt - state.strafeTilt) * Math.min(1, dt * 12);
   state.landDip *= 0.82; state.shake *= 0.80;
+  state.trauma = Math.max(0, state.trauma - dt * 1.65);
+  const tr2 = state.trauma * state.trauma;
+  const shX = Math.sin(tSec * 57.3) * tr2 * 0.26 + (Math.random() - 0.5) * state.shake;
+  const shY = Math.cos(tSec * 63.7) * tr2 * 0.22 + (Math.random() - 0.5) * state.shake;
+  const shRoll = Math.sin(tSec * 49.1) * tr2 * 0.055;
 
   const hSpd = Math.hypot(state.vx, state.vz);
   const moving = hSpd > 1.2 && state.onGround && !state.sliding;
@@ -4456,11 +5275,11 @@ function loop(now) {
   }
 
   camera.position.set(
-    state.px + (Math.random() - 0.5) * state.shake,
-    state.smoothPy + targetEye + (moving ? Math.sin(state.bobPhase) * 0.055 : 0) - state.landDip + (Math.random() - 0.5) * state.shake,
+    state.px + shX,
+    state.smoothPy + targetEye + (moving ? Math.sin(state.bobPhase) * 0.055 : 0) - state.landDip + shY,
     state.pz
   );
-  camera.rotation.set(state.pitch, state.yaw, state.strafeTilt);
+  camera.rotation.set(state.pitch, state.yaw, state.strafeTilt + shRoll);
 
   animate3DWeapons(dt, moving);
 
@@ -4518,7 +5337,23 @@ function loop(now) {
     else if (!e.isBoss && !e.miniBoss && dist > 68) e.alerted = false;
     if (e.alerted && dist < 44) activeEnemies += 1;
 
-    if (e.alerted) e.root.rotation.y = Math.atan2(dx, dz) + Math.PI;
+    if (e.alerted) e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(dx, dz) + Math.PI, 12, dt);
+
+    // Smooth motion trails behind rolling Ouroboros & agile Dark Wojak!
+    if (e.kind === 'ouroboros' && e.aiState === 'CHASE') {
+      e.trailT = (e.trailT || 0) - dt;
+      if (e.trailT <= 0) { e.trailT = 0.075; spawnMotionTrail(e.x, e.y + 1.0, e.z, 0.95, 0.95, 0.95, 0x161614, 0.24); }
+    }
+    if (e.kind === 'dark_wojak' && Math.random() < dt * 12) {
+      spawnMotionTrail(e.x, e.y + 1.4, e.z, 0.85, 1.8, 0.85, 0x6a0606, 0.24);
+      if (Math.random() < 0.25) {
+        spawnLightningArc(
+          new THREE.Vector3(e.x, e.y + 1.6, e.z),
+          new THREE.Vector3(e.x + (Math.random() - 0.5) * 3.4, e.y + 0.5 + Math.random() * 2.5, e.z + (Math.random() - 0.5) * 3.4),
+          0xff241e, 0.16
+        );
+      }
+    }
 
     if (e.kind === 'fud_golem' && dist < 18.0) inPanic = true;
 
@@ -4595,20 +5430,96 @@ function loop(now) {
         }
         e.atkCD = e.isBoss ? (e.phase2 ? 0.85 : 1.15) : (e.kind === 'liquidator' ? 0.72 : (e.ranged ? 1.45 : 0.78));
       }
+    } else if (e.aiState === 'BOULDER_WINDUP') {
+      // Sisyphus Boulder Throw Telegraph Wind-Up!
+      e.boulderWindupT -= simDt;
+      e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(dx, dz) + Math.PI, 10, dt);
+      if (e.boulderTeleRing) {
+        e.boulderTeleRing.position.set(e.x, e.y + 0.18, e.z);
+        const pulse = 1.0 + Math.sin(e.animT * 24) * 0.14;
+        e.boulderTeleRing.scale.setScalar(pulse);
+      }
+      if (e.boulderWindupT <= 0) {
+        if (e.boulderTeleRing) { levelGroup.remove(e.boulderTeleRing); e.boulderTeleRing = null; }
+        throwSisyphusBoulder(e);
+        e.aiState = 'ATTACK'; e.stateT = 0.35;
+        e.boulderThrowCD = 5.4 + Math.random() * 1.6;
+      }
+    } else if (e.aiState === 'CANDLE_WINDUP') {
+      // Dark Wojak 5-Second Red Candle Eruption Telegraph Wind-Up!
+      e.redCandleWindupT -= simDt;
+      e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(dx, dz) + Math.PI, 14, dt);
+      if (e.redCandleWindupT <= 0) {
+        triggerRedCandleEruption(e);
+        e.squash = 0.72; e.squashVel = 4.6;
+        e.aiState = 'ATTACK'; e.stateT = 0.30;
+        e.redCandleCD = 5.0; // Strictly every 5.0 seconds!
+      }
     } else if (e.aiState === 'ATTACK') {
       e.stateT -= dt; if (e.stateT <= 0) e.aiState = 'CHASE';
     } else if (e.kind === 'sisyphus') {
       e.aiState = 'CHASE';
-      if (dist < 46) e.roamAng = Math.atan2(dz, dx);
-      else if (Math.random() < simDt * 0.40) e.roamAng += (Math.random() - 0.5) * 1.4;
-      const mx = Math.cos(e.roamAng) * e.speed, mz = Math.sin(e.roamAng) * e.speed;
-      const prevX = e.x, prevZ = e.z;
-      steerMoveAroundWalls(e, mx, mz, simDt, eRad);
-      if (Math.hypot(e.x - prevX, e.z - prevZ) < 0.025) e.roamAng += Math.PI * 0.62;
-      e.root.rotation.y = Math.atan2(e.x - prevX || mx, e.z - prevZ || mz) + Math.PI;
-      const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
-      e.y += (targetY - e.y) * Math.min(1, simDt * 16);
-      if (dist < 3.4 && e.atkCD <= 0) { hurtPlayer(e.dmg); e.atkCD = 0.88; }
+      e.boulderThrowCD = Math.max(0, (e.boulderThrowCD ?? 4.5) - simDt);
+      if (e.boulderThrowCD <= 0 && dist > 7.0 && dist < 48 && (!e.j.boulderPivot || e.j.boulderPivot.visible)) {
+        // Trigger Boulder Throw Super Attack anticipation!
+        e.aiState = 'BOULDER_WINDUP';
+        e.boulderWindupT = 0.85;
+        e.squash = 0.82; e.squashVel = 2.6;
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(1.9, 2.55, 24),
+          new THREE.MeshBasicMaterial({ color: 0xf6c945, side: THREE.DoubleSide, transparent: true, opacity: 0.88 })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(e.x, e.y + 0.18, e.z);
+        levelGroup.add(ring);
+        e.boulderTeleRing = ring;
+        popKillText('SISYPHUS WINDING UP BOULDER!');
+      } else {
+        if (dist < 46) e.roamAng = Math.atan2(dz, dx);
+        else if (Math.random() < simDt * 0.40) e.roamAng += (Math.random() - 0.5) * 1.4;
+        const mx = Math.cos(e.roamAng) * e.speed, mz = Math.sin(e.roamAng) * e.speed;
+        const prevX = e.x, prevZ = e.z;
+        steerMoveAroundWalls(e, mx, mz, simDt, eRad);
+        if (Math.hypot(e.x - prevX, e.z - prevZ) < 0.025) e.roamAng += Math.PI * 0.62;
+        e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(e.x - prevX || mx, e.z - prevZ || mz) + Math.PI, 10, dt);
+        const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
+        e.y = damp(e.y, targetY, 16, simDt);
+        if (dist < 3.4 && e.atkCD <= 0) { hurtPlayer(e.dmg); addTrauma(0.35); e.atkCD = 0.88; }
+      }
+    } else if (e.kind === 'dark_wojak') {
+      // SECRET FINAL BOSS: DARK WOJAK — Agile Shadow Dashes + 5.0s Red Candle Eruption!
+      e.aiState = 'CHASE';
+      e.redCandleCD = Math.max(0, (e.redCandleCD ?? 5.0) - simDt);
+      e.shadowDashCD = Math.max(0, (e.shadowDashCD ?? 2.4) - simDt);
+      if (e.redCandleCD <= 0 && dist < 56) {
+        e.aiState = 'CANDLE_WINDUP';
+        e.redCandleWindupT = 0.55;
+        e.squash = 0.78; e.squashVel = 3.2;
+        spawnInkBurst(e.x, e.y + 1.8, e.z, 0xff241e, 18, 9);
+      } else {
+        if (e.shadowDashCD <= 0 && dist > 6.5 && dist < 38) {
+          e.shadowDashCD = 2.6 + Math.random() * 1.1;
+          e.chargeT = 0.58;
+          e.flank = -e.flank;
+          e.squash = 1.28; e.squashVel = -4.2;
+          spawnInkBurst(e.x, e.y + 1.4, e.z, 0x050505, 16, 8);
+        }
+        let moveX = 0, moveZ = 0;
+        if (e.chargeT > 0) e.chargeT -= simDt;
+        const ang = Math.atan2(dz, dx) + (dist > 5.5 ? e.flank * 0.65 : 0);
+        const spd = e.chargeT > 0 ? 19.5 : e.speed;
+        if (dist > 2.5 || e.chargeT > 0) { moveX = Math.cos(ang) * spd; moveZ = Math.sin(ang) * spd; }
+        steerMoveAroundWalls(e, moveX, moveZ, simDt, eRad);
+        e.y = damp(e.y, getWorldGroundHeight(e.x, e.z, e.y + 1.2), 18, simDt);
+        if (e.atkCD <= 0) {
+          if (dist < 4.2) {
+            e.aiState = 'ATTACK'; e.stateT = 0.24; e.atkCD = 0.72;
+            hurtPlayer(e.dmg); addTrauma(0.42);
+          } else if (sees && dist < 34) {
+            e.aiState = 'TELEGRAPH'; e.stateT = e.teleDur;
+          }
+        }
+      }
     } else if (e.alerted) {
       e.aiState = 'CHASE';
       const stopD = (e.kind === 'bobo' && e.phase2) ? 2.6 : (e.ranged ? 12.5 : 2.4);
@@ -4627,7 +5538,7 @@ function loop(now) {
       });
       steerMoveAroundWalls(e, moveX, moveZ, simDt, eRad);
       const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
-      e.y += (targetY - e.y) * Math.min(1, simDt * 16);
+      e.y = damp(e.y, targetY, 16, simDt);
 
       if (e.atkCD <= 0 && ((e.ranged && sees) || (!e.ranged && dist < 3.8))) {
         e.aiState = 'TELEGRAPH'; e.stateT = e.teleDur;
@@ -4651,19 +5562,19 @@ function loop(now) {
           const pSpd = e.speed * 0.44;
           const prevX = e.x, prevZ = e.z;
           steerMoveAroundWalls(e, (pdx / pdist) * pSpd, (pdz / pdist) * pSpd, simDt, eRad);
-          e.root.rotation.y = Math.atan2(e.x - prevX || pdx, e.z - prevZ || pdz) + Math.PI;
+          e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(e.x - prevX || pdx, e.z - prevZ || pdz) + Math.PI, 9, dt);
           const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
-          e.y += (targetY - e.y) * Math.min(1, simDt * 14);
+          e.y = damp(e.y, targetY, 14, simDt);
         }
       }
     }
 
-    e.root.position.set(e.x, e.y, e.z);
+    e.root.position.x = e.x; e.root.position.z = e.z;
     poseEnemy3D(e, dt);
   });
   state.panicAura = inPanic;
 
-  // Update Player's Rolling Boulders of Sisyphus ([G] — Accelerates & Crushes Enemies!)
+  // Update Player's Rolling Boulders of Sisyphus ([G] — Accelerates, Motion Trails & Crushes Enemies!)
   for (let i = state.boulders.length - 1; i >= 0; i--) {
     const b = state.boulders[i];
     b.life -= dt;
@@ -4675,31 +5586,77 @@ function loop(now) {
       b.y = getWorldGroundHeight(b.x, b.z, b.y) + 1.15;
       b.mesh.position.set(b.x, b.y, b.z);
       b.mesh.rotation.x -= dt * b.speed * 0.9;
+      if (Math.random() < dt * 16) spawnMotionTrail(b.x, b.y, b.z, 1.4, 1.4, 1.4, 0xd8d2c2, 0.22);
+      if (b.speed > 20) addTrauma(dt * 0.35);
       state.enemies.forEach((en) => {
         if (!en.alive || b.hitIds.has(en)) return;
         if (Math.hypot(en.x - b.x, en.z - b.z) < en.radius + 1.45) {
           b.hitIds.add(en);
           en.vx += b.dx * 18; en.vz += b.dz * 18;
           en.aiState = 'STAGGER'; en.stateT = 0.75;
+          state.hitstop = Math.max(state.hitstop, 0.055);
+          addTrauma(0.45);
+          addGroundCrackDecal(en.x, en.y, en.z, 3.2);
           damageEnemy(en, 130, true);
           popKillText('CRUSHED');
         }
       });
     }
     if (dead) {
-      spawnInkBurst(b.x, b.y, b.z, 0xebe6d8, 18, 8);
+      spawnInkBurst(b.x, b.y, b.z, 0xebe6d8, 22, 9);
+      addGroundCrackDecal(b.x, getTerrainHeight(b.x, b.z), b.z, 3.6);
+      addTrauma(0.38);
       levelGroup.remove(b.mesh); state.boulders.splice(i, 1);
     }
   }
 
-  // Update Falling Red Candlestick Meteors (slows cleanly during Awakening slow-mo!)
+  // Update Sisyphus's Thrown Boulders (Super Attack — High-Speed Projectile + Heavy Knockback + Dust/Crack Impact!)
+  for (let i = state.enemyBoulders.length - 1; i >= 0; i--) {
+    const eb = state.enemyBoulders[i];
+    eb.life -= simDt;
+    eb.vy -= 13.5 * simDt;
+    eb.x += eb.vx * simDt; eb.y += eb.vy * simDt; eb.z += eb.vz * simDt;
+    eb.mesh.position.set(eb.x, eb.y, eb.z);
+    eb.mesh.rotation.x -= simDt * 12; eb.mesh.rotation.z += simDt * 6;
+    eb.trailT -= simDt;
+    if (eb.trailT <= 0) {
+      eb.trailT = 0.05;
+      spawnMotionTrail(eb.x, eb.y, eb.z, 1.5, 1.5, 1.5, 0xf6c945, 0.24);
+    }
+    const gy = getTerrainHeight(eb.x, eb.z);
+    const hitPlayer = Math.hypot(state.px - eb.x, state.pz - eb.z) < 2.15 && Math.abs((state.py + 1.1) - eb.y) < 2.2;
+    const hitGround = eb.y <= gy + 1.15;
+    const hitWall = isBlocked(eb.x, eb.z, eb.y, 1.0);
+    if (hitPlayer) {
+      const kLen = Math.hypot(eb.vx, eb.vz) || 1;
+      state.vx += (eb.vx / kLen) * 16; state.vz += (eb.vz / kLen) * 16; state.vy = 5.2;
+      hurtPlayer(eb.dmg);
+      addTrauma(0.58);
+      popKillText('SISYPHUS BOULDER IMPACT!');
+    }
+    if (hitPlayer || hitGround || hitWall || eb.life <= 0) {
+      spawnInkBurst(eb.x, Math.max(gy + 0.8, eb.y), eb.z, 0xebe6d8, 28, 11);
+      spawnInkBurst(eb.x, Math.max(gy + 0.8, eb.y), eb.z, 0x000000, 18, 9);
+      addGroundCrackDecal(eb.x, gy, eb.z, 4.4);
+      addTrauma(0.45);
+      window.DoomAudio?.sfxBFG?.();
+      levelGroup.remove(eb.mesh);
+      state.enemyBoulders.splice(i, 1);
+    }
+  }
+
+  // Update Falling Red Candlestick Meteors (slows cleanly during Awakening slow-mo + Heavy Earthquake Shake!)
   for (let i = state.meteors.length - 1; i >= 0; i--) {
     const mt = state.meteors[i];
     mt.y -= mt.vy * simDt;
     mt.mesh.position.y = mt.y;
     if (mt.y <= mt.gy + 2.4) {
-      spawnInkBurst(mt.x, mt.gy + 1.2, mt.z, 0x000000, 16, 8);
-      if (Math.hypot(state.px - mt.x, state.pz - mt.z) < 3.1 && Math.abs(state.py - mt.gy) < 2.2) {
+      spawnInkBurst(mt.x, mt.gy + 1.2, mt.z, 0x000000, 18, 9);
+      spawnInkBurst(mt.x, mt.gy + 1.2, mt.z, 0xff221c, 12, 8);
+      addGroundCrackDecal(mt.x, mt.gy, mt.z, 3.8);
+      const dP = Math.hypot(state.px - mt.x, state.pz - mt.z);
+      if (dP < 26) addTrauma(Math.max(0.28, 0.78 * (1 - dP / 26)));
+      if (dP < 3.1 && Math.abs(state.py - mt.gy) < 2.2) {
         hurtPlayer(mt.dmg);
       }
       levelGroup.remove(mt.mesh); levelGroup.remove(mt.mark);
@@ -4816,6 +5773,29 @@ function updateParticlesAndShells(dt) {
       sh.mesh.rotation.x += dt * 14; sh.mesh.rotation.z += dt * 11;
     }
     if (sh.life <= 0) { levelGroup.remove(sh.mesh); state.shells.splice(i, 1); }
+  }
+  // Smoothly fade motion trails, 3D lightning arcs & floating emerald/gold pixel-hearts!
+  for (let i = state.trails.length - 1; i >= 0; i--) {
+    const tr = state.trails[i];
+    tr.life -= dt;
+    tr.mat.opacity = Math.max(0, (tr.life / tr.maxLife) * 0.42);
+    tr.mesh.scale.multiplyScalar(1 - dt * 1.4);
+    if (tr.life <= 0) { levelGroup.remove(tr.mesh); tr.mat.dispose(); state.trails.splice(i, 1); }
+  }
+  for (let i = state.lightningArcs.length - 1; i >= 0; i--) {
+    const la = state.lightningArcs[i];
+    la.life -= dt;
+    la.mat.opacity = Math.max(0, la.life / la.maxLife);
+    if (la.life <= 0) { levelGroup.remove(la.line); la.geo.dispose(); la.mat.dispose(); state.lightningArcs.splice(i, 1); }
+  }
+  for (let i = state.pixelHearts.length - 1; i >= 0; i--) {
+    const ph = state.pixelHearts[i];
+    ph.life -= dt;
+    ph.spr.position.x += ph.vx * dt;
+    ph.spr.position.y += ph.vy * dt;
+    ph.spr.position.z += ph.vz * dt;
+    ph.spr.material.opacity = Math.max(0, Math.min(1, ph.life / 0.7));
+    if (ph.life <= 0) { levelGroup.remove(ph.spr); ph.spr.material.dispose(); state.pixelHearts.splice(i, 1); }
   }
 }
 

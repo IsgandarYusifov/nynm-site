@@ -792,6 +792,64 @@ body.theme-alley .hp-bar-fill { background: var(--paper); }
 }
 .cinema-skip-hint b { color: var(--paper); }
 
+/* Golden-Green Sunrise Lens Flare Overlay for "New Year, New Me" True Ending Cutscene */
+.dawn-flare-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 24%, rgba(255, 246, 204, 0.62) 0%, rgba(114, 244, 152, 0.24) 28%, rgba(246, 201, 69, 0.12) 52%, transparent 78%),
+    linear-gradient(180deg, rgba(255, 236, 170, 0.28) 0%, transparent 55%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  transition: opacity 1.4s ease;
+}
+.dawn-flare-overlay.is-on { opacity: 1; }
+.dawn-flare-overlay[hidden] { display: none; }
+
+/* Secret Ending Achievement Badge Toast (Matches Monochromatic Horror-Comic Aesthetic + Gold/Emerald Accent!) */
+.achievement-toast {
+  position: fixed;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 55;
+  background: #050505;
+  border: 2px solid #f6c945;
+  box-shadow: 6px 6px 0 #000000, 0 0 36px rgba(246, 201, 69, 0.35);
+  padding: 14px 28px;
+  text-align: center;
+  pointer-events: none;
+  animation: achDropIn 0.45s cubic-bezier(0.18, 0.89, 0.32, 1.15);
+}
+.achievement-toast[hidden] { display: none; }
+@keyframes achDropIn {
+  from { opacity: 0; transform: translate(-50%, -22px) scale(0.92); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+.ach-kicker {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.24em;
+  color: #52e884;
+  margin-bottom: 4px;
+}
+.ach-title {
+  font-family: var(--font-display);
+  font-size: clamp(16px, 2.2vw, 22px);
+  letter-spacing: 0.06em;
+  color: #f6c945;
+  text-shadow: 2px 2px 0 #000000;
+}
+.ach-sub {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 13px;
+  color: #efebde;
+  margin-top: 3px;
+}
+
 .gregor-actions {
   display: flex;
   justify-content: space-between;

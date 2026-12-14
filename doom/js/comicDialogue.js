@@ -24,7 +24,8 @@ const PAL = {
   paper:   [186, 181, 168],
   dirty:   [222, 217, 203],
   bright:  [239, 235, 222],
-  emerald: [52, 224, 114]
+  emerald: [52, 224, 114],
+  crimson: [236, 42, 36]
 };
 
 const BAYER4 = [
@@ -312,6 +313,17 @@ export class ComicDialogueRenderer {
       drawInkLine(buf, PW, PH, 16, 25, 32, 25, PAL.bright, 85, 0.25, 0.02, 2);
       // Hooded robe shoulders
       drawInkBlot(buf, PW, PH, 24, 38, 14, 7, PAL.midDark, 87, 0.22);
+    } else if (speakerKey === 'dark_wojak') {
+      // DARK WOJAK: Pitch-black shadow hood + glowing crimson eyes + red-heart greatsword in chest!
+      drawInkBlot(buf, PW, PH, 24, 38, 14, 8, PAL.black, 111, 0.24);
+      drawInkLine(buf, PW, PH, 10, 42, 15, 30, PAL.crimson, 112, 0.3, 0.05, 2);
+      drawInkLine(buf, PW, PH, 38, 42, 33, 30, PAL.crimson, 113, 0.3, 0.05, 2);
+      drawInkBlot(buf, PW, PH, 24, 20, 8.5, 10, PAL.dark, 114, 0.15);
+      drawInkLine(buf, PW, PH, 18, 19, 22, 19, PAL.crimson, 115, 0.1, 0, 2);
+      drawInkLine(buf, PW, PH, 26, 19, 30, 19, PAL.crimson, 116, 0.1, 0, 2);
+      // Red-Heart Greatsword hilt jutting from chest!
+      drawInkLine(buf, PW, PH, 24, 29, 24, 44, PAL.crimson, 117, 0.1, 0, 2);
+      drawInkLine(buf, PW, PH, 18, 35, 30, 35, PAL.bright, 118, 0.1, 0, 1);
     } else {
       // WOJAK: Hooded monochrome comic head + emerald 4chan Heart inside chest!
       drawInkBlot(buf, PW, PH, 24, 38, 14, 8, PAL.dark, 91, 0.2);
@@ -347,7 +359,8 @@ export class ComicDialogueRenderer {
 
   setSpeaker(speakerText = '', isThought = false) {
     const up = String(speakerText).toUpperCase();
-    if (up.includes('SISYPHUS')) this.speakerKey = 'sisyphus';
+    if (up.includes('DARK WOJAK')) this.speakerKey = 'dark_wojak';
+    else if (up.includes('SISYPHUS')) this.speakerKey = 'sisyphus';
     else if (up.includes('PEPE')) this.speakerKey = 'pepe';
     else if (up.includes('WOJAK')) this.speakerKey = 'wojak';
     else this.speakerKey = 'gregor';
