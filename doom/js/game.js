@@ -13,7 +13,7 @@ import { InkMenuTransition } from './inkMenu.js?v=12';
 import { ComicEscMenu } from './comicEscMenu.js?v=12';
 import { ComicDialogueRenderer } from './comicDialogue.js?v=24';
 
-const EYE_H = 1.72;
+const EYE_H = 2.15;
 const WORLD_HALF = 134;
 const MAX_HP = 200; // Doubled Wojak Max HP (2.0x!)
 const GREEN_CANDLE_BASE_DMG = 90;         // Effective 252 dmg while Awakened (2.8x); +3 flat per kill -> +63 (+70% exact!)
@@ -4461,12 +4461,14 @@ function damageEnemy(enemy, dmg, bypassShield = false, isNagaFang = false) {
   }
   if (!enemy.isBoss && !enemy.miniBoss && Math.random() < 0.22) { enemy.aiState = 'STAGGER'; enemy.stateT = 0.22; }
 
-  // Special Skill: NAGA FANG — 20% chance strictly on Naga Fang ([3]) hits to slow & spin enemy in place!
+  // Special Skill: NAGA FANG — 20% chance strictly on Naga Fang ([3]) hits to inflict Venom Stun & Slow!
   if (isNagaFang && enemy.spinStunT <= 0 && Math.random() < 0.20) {
-    enemy.spinStunT = enemy.isBoss ? 1.5 : 2.3;
+    enemy.spinStunT = enemy.isBoss ? 1.4 : 2.1;
+    enemy.aiState = 'STAGGER'; enemy.stateT = enemy.spinStunT;
     state.hitstop = Math.max(state.hitstop, 0.045);
-    addTrauma(0.20);
-    popKillText('NAGA FANG · SPIN STUN');
+    addTrauma(0.18);
+    spawnInkBurst(enemy.x, enemy.y + enemy.h * 0.6, enemy.z, 0x22f068, 12, 6);
+    popKillText('NAGA FANG · VENOM STUN');
   }
 
   hitmarker.classList.add('is-on'); setTimeout(() => hitmarker.classList.remove('is-on'), 85);
@@ -5470,24 +5472,24 @@ function loop(now) {
   const prevFov = camera.fov;
   if (state.dashTime > 0) {
     state.dashTime -= dt;
-    state.vx = state.dashDirX * 18.5; state.vz = state.dashDirZ * 18.5;
-    camera.fov += (84 - camera.fov) * 0.25;
+    state.vx = state.dashDirX * 21.0; state.vz = state.dashDirZ * 21.0;
+    camera.fov += (85 - camera.fov) * 0.25;
   } else if (state.sliding) {
     state.slideT -= dt;
-    const sSpd = 11.2 * Math.max(0.45, state.slideT / 0.44);
+    const sSpd = 12.8 * Math.max(0.45, state.slideT / 0.44);
     state.vx = state.slideDirX * sSpd; state.vz = state.slideDirZ * sSpd;
-    camera.fov += (81 - camera.fov) * 0.20;
+    camera.fov += (82 - camera.fov) * 0.20;
     if (state.slideT <= 0 || !state.onGround) state.sliding = false;
   } else {
     camera.fov += ((IS_MOBILE ? 80 : 75) - camera.fov) * 0.16;
-    const maxSpd = state.panicAura ? 6.2 : 8.2; // Grounded weighty horror-FPS speed so fast mobs truly pressure you!
+    const maxSpd = state.panicAura ? 7.2 : 9.6; // Snappy balanced FPS pace (fast enough to kite, slow enough for tension!)
     if (state.onGround) {
-      state.vx += (inX * maxSpd - state.vx) * Math.min(1, dt * 12);
-      state.vz += (inZ * maxSpd - state.vz) * Math.min(1, dt * 12);
+      state.vx += (inX * maxSpd - state.vx) * Math.min(1, dt * 13);
+      state.vz += (inZ * maxSpd - state.vz) * Math.min(1, dt * 13);
     } else {
-      state.vx += inX * 12 * dt; state.vz += inZ * 12 * dt;
+      state.vx += inX * 14 * dt; state.vz += inZ * 14 * dt;
       const airSpd = Math.hypot(state.vx, state.vz);
-      if (airSpd > 11.8) { state.vx = (state.vx / airSpd) * 11.8; state.vz = (state.vz / airSpd) * 11.8; }
+      if (airSpd > 13.0) { state.vx = (state.vx / airSpd) * 13.0; state.vz = (state.vz / airSpd) * 13.0; }
     }
   }
   if (Math.abs(camera.fov - prevFov) > 0.04) camera.updateProjectionMatrix();
@@ -5515,7 +5517,7 @@ function loop(now) {
   let jumpedThisFrame = false;
   if (state.jumpBufT > 0 && state.coyoteT > 0) {
     if (state.sliding) {
-      state.vx = state.slideDirX * 11.6; state.vz = state.slideDirZ * 11.6;
+      state.vx = state.slideDirX * 13.2; state.vz = state.slideDirZ * 13.2;
       state.sliding = false;
       speedLines.classList.add('is-on'); setTimeout(() => speedLines.classList.remove('is-on'), 140);
     }
@@ -5564,7 +5566,7 @@ function loop(now) {
   }
 
   // Camera Height, Strafe Tilt, & Dynamic Quadratic Trauma Shake System!
-  const targetEye = state.sliding ? 0.92 : EYE_H;
+  const targetEye = state.sliding ? 1.12 : EYE_H;
   const targetTilt = state.sliding ? 0.085 : (-strafeInput * 0.032);
   state.strafeTilt += (targetTilt - state.strafeTilt) * Math.min(1, dt * 12);
   state.landDip *= 0.82; state.shake *= 0.80;
@@ -5638,11 +5640,12 @@ function loop(now) {
       e.vx *= 0.85; e.vz *= 0.85;
     }
 
-    // NAGA FANG Special Effect: Enemy slowed & spinning helplessly in place!
+    // NAGA FANG Venom Stun: Enemy staggered/paralyzed in place with emerald venom sparks (NO buggy spinning!)
     if (e.spinStunT > 0) {
       e.spinStunT -= dt;
-      e.root.rotation.y += dt * 15.0;
-      e.root.position.set(e.x, e.y, e.z);
+      e.aiState = 'STAGGER';
+      e.root.position.set(e.x + Math.sin(e.animT * 38) * 0.06, e.y, e.z);
+      if (Math.random() < dt * 7) spawnInkBurst(e.x, e.y + e.h * 0.55, e.z, 0x22f068, 2, 3.5);
       poseEnemy3D(e, dt);
       return;
     }
@@ -5883,9 +5886,8 @@ function loop(now) {
         } else {
           e.aiState = 'PATROL';
           const pSpd = e.speed * 0.44;
-          const prevX = e.x, prevZ = e.z;
           steerMoveAroundWalls(e, (pdx / pdist) * pSpd, (pdz / pdist) * pSpd, eSimDt, eRad);
-          e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(e.x - prevX || pdx, e.z - prevZ || pdz) + Math.PI, 9, eDt);
+          e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(pdx, pdz) + Math.PI, 6, eDt);
           const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
           e.y = damp(e.y, targetY, 14, eSimDt);
         }
