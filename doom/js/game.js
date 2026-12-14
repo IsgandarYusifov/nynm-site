@@ -19,6 +19,8 @@ const MAX_HP = 200; // Doubled Wojak Max HP (2.0x!)
 const GREEN_CANDLE_BASE_DMG = 90;         // Effective 252 dmg while Awakened (2.8x); +3 flat per kill -> +63 (+70% exact!)
 const GREEN_CANDLE_TARGET_BONUS = 63;     // +70% above 90 base (21 valley mob kills x +3 flat!)
 const BEST_KEY = 'nynm_openworld_v10_best';
+const IS_TOUCH = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+const IS_MOBILE = IS_TOUCH && Math.min(window.innerWidth, window.innerHeight) <= 920;
 
 function damp(cur, target, lambda, dt) {
   return cur + (target - cur) * (1 - Math.exp(-lambda * dt));
@@ -127,6 +129,7 @@ const gregorAcceptBtn = document.getElementById('gregorAcceptBtn');
 const cinemaOverlay = document.getElementById('cinemaOverlay');
 const dawnFlareOverlay = document.getElementById('dawnFlareOverlay');
 const cinemaSubtitle = document.getElementById('cinemaSubtitle');
+const cinemaSkipBtn = document.getElementById('cinemaSkipBtn');
 const achievementToast = document.getElementById('achievementToast');
 const achTitle = document.getElementById('achTitle');
 const achSub = document.getElementById('achSub');
@@ -326,7 +329,7 @@ const LovecraftComicInkShader = {
 // THREE.JS RENDERER (OPTIMIZED PIXEL RATIO + SHADOW BUDGET), CAMERA & WEAPON RIG
 // =========================================================================
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25)); // Eliminates 4x Retina shader lag!
+renderer.setPixelRatio(IS_MOBILE ? Math.min(window.devicePixelRatio || 1, 0.90) : Math.min(window.devicePixelRatio || 1, 1.25)); // Mobile 0.9x DPR = 2.5x faster GPU fill!
 renderer.setSize(viewport.clientWidth, viewport.clientHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap; // Faster & crisper comic shadow boundaries than PCFSoft!
@@ -334,9 +337,9 @@ renderer.toneMapping = THREE.NoToneMapping;
 viewport.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x131311, 0.0052); // Readable oppressive ink mist spanning the 280x280m sculpted valley!
+scene.fog = new THREE.FogExp2(0x131311, IS_MOBILE ? 0.0062 : 0.0052); // Readable oppressive ink mist spanning the 280x280m sculpted valley!
 
-const camera = new THREE.PerspectiveCamera(75, viewport.clientWidth / Math.max(1, viewport.clientHeight), 0.06, 480);
+const camera = new THREE.PerspectiveCamera(IS_MOBILE ? 80 : 75, viewport.clientWidth / Math.max(1, viewport.clientHeight), 0.06, IS_MOBILE ? 290 : 480);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
@@ -414,7 +417,7 @@ function makeFlashlightGoboTex() {
 const flashlight = new THREE.SpotLight(0xeee8d6, 7.2, 78, 0.54, 0.48, 0.65);
 flashlight.position.set(0.14, -0.10, -0.26);
 flashlight.map = makeFlashlightGoboTex();
-flashlight.castShadow = true;
+flashlight.castShadow = !IS_MOBILE; // Saves full 2nd shadow pass on mobile GPUs while keeping full 3D beam lighting!
 flashlight.shadow.mapSize.set(512, 512);
 flashlight.shadow.camera.near = 0.5;
 flashlight.shadow.camera.far = 74;
@@ -430,7 +433,7 @@ const _flashWorldDir = new THREE.Vector3();
 
 // TRUE WORLD-SPACE GPU TOROIDAL DUST VOLUME (Never glued to screen! Real parallax, wind & flashlight illumination!)
 function createWorldDustSystem() {
-  const count = 340;
+  const count = IS_MOBILE ? 140 : 340;
   const boxXZ = 44.0, boxY = 14.0;
   const pos = new Float32Array(count * 3);
   const seeds = new Float32Array(count * 3);
@@ -520,7 +523,7 @@ scene.add(hemiLight);
 const dirLight = new THREE.DirectionalLight(0xf2ede0, 1.55);
 dirLight.position.set(48, 86, 44);
 dirLight.castShadow = true;
-dirLight.shadow.mapSize.set(1024, 1024); // 4x faster GPU shadow map, zero visual loss in comic style!
+dirLight.shadow.mapSize.set(IS_MOBILE ? 512 : 1024, IS_MOBILE ? 512 : 1024); // Crisp 512px mobile / 1024px desktop shadows!
 dirLight.shadow.bias = -0.0005;
 dirLight.shadow.camera.left = -142; dirLight.shadow.camera.right = 142;
 dirLight.shadow.camera.top = 142; dirLight.shadow.camera.bottom = -142;
@@ -530,12 +533,15 @@ const rimLight = new THREE.DirectionalLight(0xdcd7c9, 0.72);
 rimLight.position.set(-48, 40, -54);
 scene.add(rimLight);
 
-window.addEventListener('resize', () => {
-  const w = viewport.clientWidth, h = Math.max(1, viewport.clientHeight);
+function handleViewportResize() {
+  const w = viewport.clientWidth || window.innerWidth;
+  const h = Math.max(1, viewport.clientHeight || window.innerHeight);
   camera.aspect = w / h; camera.updateProjectionMatrix();
   renderer.setSize(w, h); composer.setSize(w, h);
   inkPass.uniforms.uRes.value.set(w, h);
-});
+}
+window.addEventListener('resize', handleViewportResize);
+window.addEventListener('orientationchange', () => setTimeout(handleViewportResize, 180));
 
 // =========================================================================
 // LOVECRAFTIAN HARSH 4-BAND INK TOON + ROUGH WOBBLED INK-BLEED OUTLINES
@@ -635,7 +641,7 @@ const gltfLoader = new GLTFLoader();
 
 function loadTex(url, rx = 1, ry = 1) {
   const t = texLoader.load(url);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = IS_MOBILE ? 2 : 8;
   if (rx !== 1 || ry !== 1) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); }
   return t;
 }
@@ -1923,9 +1929,10 @@ function buildOpenWorldCity() {
   addBox(3.0, 20, 276, -136, 6.0, 0, concreteMat, true, true);
   addBox(3.0, 20, 276,  136, 6.0, 0, concreteMat, true, true);
 
-  // World-Space Falling Ash/Snow across expanded valley (600 particles)
-  const sPos = new Float32Array(600 * 3);
-  for (let i = 0; i < 600; i++) {
+  // World-Space Falling Ash/Snow across expanded valley (220 mobile / 600 desktop)
+  const snowN = IS_MOBILE ? 220 : 600;
+  const sPos = new Float32Array(snowN * 3);
+  for (let i = 0; i < snowN; i++) {
     sPos[i * 3] = (Math.random() - 0.5) * 260;
     sPos[i * 3 + 1] = -4 + Math.random() * 38;
     sPos[i * 3 + 2] = (Math.random() - 0.5) * 260;
@@ -2934,6 +2941,8 @@ function summonBoboBoss(isRespawn = false) {
 function clearMovementInputs() {
   for (const k in keys) keys[k] = false;
   touchMove.up = touchMove.down = touchMove.left = touchMove.right = false;
+  touchMove.x = 0; touchMove.y = 0;
+  if (touchStickKnob) touchStickKnob.style.transform = 'translate(0px, 0px)';
   state.vx = 0; state.vz = 0;
   state.sliding = false; state.dashTime = 0;
 }
@@ -3007,6 +3016,7 @@ function beginCutscene(kind, setupFn, updateFn, finishFn, duration) {
   if (edgeMarker) edgeMarker.hidden = true;
   if (interactPrompt) interactPrompt.hidden = true;
   if (cinemaOverlay) cinemaOverlay.hidden = false;
+  if (cinemaSkipBtn) cinemaSkipBtn.hidden = !IS_TOUCH;
   setCinemaSub('');
   const ctxObj = { kind, t: 0, duration, updateFn, finishFn, tempObjs: [], done: false };
   if (setupFn) setupFn(ctxObj);
@@ -3021,6 +3031,7 @@ function finishActiveCutscene() {
   cs.tempObjs = [];
   state.cutscene = null;
   if (cinemaOverlay) cinemaOverlay.hidden = true;
+  if (cinemaSkipBtn) cinemaSkipBtn.hidden = true;
   setCinemaSub('');
   if (cs.finishFn) cs.finishFn(cs);
   if (state.mode === 'cutscene') {
@@ -4610,6 +4621,7 @@ function updateHUD() {
 
 const keys = {};
 function safePointerLock() {
+  if (IS_TOUCH) return;
   try { const r = renderer.domElement.requestPointerLock?.(); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch {}
 }
 
@@ -4780,7 +4792,7 @@ window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('wheel', () => { if (state.mode === 'playing') selectWeapon(state.wpn === 0 ? 1 : 0); }, { passive: true });
 
 viewport.addEventListener('mousedown', (e) => {
-  if (state.mode !== 'playing') return;
+  if (IS_TOUCH || state.mode !== 'playing') return;
   if (document.pointerLockElement !== renderer.domElement) safePointerLock();
   if (e.button === 0) fireCurrentWeapon();
   if (e.button === 2) triggerMeleeShove();
@@ -4796,19 +4808,113 @@ window.addEventListener('mousemove', (e) => {
 });
 
 document.addEventListener('pointerlockchange', () => {
-  if (state.mode === 'playing' && document.pointerLockElement !== renderer.domElement && !('ontouchstart' in window)) {
+  if (state.mode === 'playing' && document.pointerLockElement !== renderer.domElement && !IS_TOUCH) {
     inkMenu.open();
   }
 });
 
-const touchMove = { up: false, down: false, left: false, right: false };
-document.querySelectorAll('.t-pad').forEach((btn) => {
-  const dir = btn.dataset.move;
-  btn.addEventListener('pointerdown', (e) => { e.preventDefault(); touchMove[dir] = true; });
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => btn.addEventListener(ev, () => { touchMove[dir] = false; }));
+// =========================================================================
+// MOBILE DUAL-STICK + MULTI-TOUCH FPS CONTROLS (Analog Move + Touch Aim + Action Buttons)
+// =========================================================================
+const touchMove = { up: false, down: false, left: false, right: false, x: 0, y: 0 };
+const touchStickBase = document.getElementById('touchStickBase');
+const touchStickKnob = document.getElementById('touchStickKnob');
+const touchLookZone = document.getElementById('touchLookZone');
+
+if (IS_TOUCH && interactPrompt) interactPrompt.textContent = 'TAP TO TALK TO GREGOR';
+
+let stickPointerId = null;
+const updateAnalogStick = (clientX, clientY) => {
+  if (!touchStickBase) return;
+  const r = touchStickBase.getBoundingClientRect();
+  const cx = r.left + r.width * 0.5, cy = r.top + r.height * 0.5;
+  const maxR = r.width * 0.38;
+  let dx = clientX - cx, dy = clientY - cy;
+  const d = Math.hypot(dx, dy);
+  if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+  touchMove.x = dx / maxR;
+  touchMove.y = -dy / maxR; // Forward = +1
+  if (touchStickKnob) touchStickKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+};
+touchStickBase?.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  stickPointerId = e.pointerId;
+  try { touchStickBase.setPointerCapture(e.pointerId); } catch (_) {}
+  updateAnalogStick(e.clientX, e.clientY);
 });
-document.getElementById('tFire')?.addEventListener('pointerdown', (e) => { e.preventDefault(); fireCurrentWeapon(); });
-document.getElementById('tDash')?.addEventListener('pointerdown', (e) => { e.preventDefault(); triggerDash(); });
+touchStickBase?.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== stickPointerId) return;
+  e.preventDefault();
+  updateAnalogStick(e.clientX, e.clientY);
+});
+const resetAnalogStick = (e) => {
+  if (e.pointerId !== stickPointerId) return;
+  stickPointerId = null;
+  touchMove.x = 0; touchMove.y = 0;
+  if (touchStickKnob) touchStickKnob.style.transform = 'translate(0px, 0px)';
+};
+touchStickBase?.addEventListener('pointerup', resetAnalogStick);
+touchStickBase?.addEventListener('pointercancel', resetAnalogStick);
+
+// Independent Right-Thumb Multi-Touch Camera Aiming!
+let lookPointerId = null, lookLastX = 0, lookLastY = 0;
+touchLookZone?.addEventListener('pointerdown', (e) => {
+  if (state.mode !== 'playing') return;
+  e.preventDefault();
+  lookPointerId = e.pointerId;
+  lookLastX = e.clientX; lookLastY = e.clientY;
+  try { touchLookZone.setPointerCapture(e.pointerId); } catch (_) {}
+});
+touchLookZone?.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== lookPointerId || state.mode !== 'playing') return;
+  e.preventDefault();
+  const dx = e.clientX - lookLastX, dy = e.clientY - lookLastY;
+  lookLastX = e.clientX; lookLastY = e.clientY;
+  state.yaw -= dx * 0.0046;
+  state.pitch = Math.max(-0.58, Math.min(0.58, state.pitch - dy * 0.0036));
+});
+const resetTouchLook = (e) => { if (e.pointerId === lookPointerId) lookPointerId = null; };
+touchLookZone?.addEventListener('pointerup', resetTouchLook);
+touchLookZone?.addEventListener('pointercancel', resetTouchLook);
+
+document.getElementById('tFire')?.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); fireCurrentWeapon(); });
+document.getElementById('tDash')?.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); triggerDash(); });
+document.getElementById('tJump')?.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); state.jumpBufT = 0.14; });
+document.getElementById('tReload')?.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); startReload(); });
+document.getElementById('tPause')?.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  if (state.mode === 'playing' || state.mode === 'paused') inkMenu.toggle();
+});
+document.getElementById('tLight')?.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  if (state.mode !== 'playing') return;
+  state.flashlightOn = !state.flashlightOn;
+  flashlight.visible = state.flashlightOn;
+  worldDust.material.uniforms.uFlashOn.value = state.flashlightOn ? 1.0 : 0.0;
+  window.DoomAudio?.sfxFlashlightToggle?.(state.flashlightOn);
+  updateHUD();
+});
+interactPrompt?.addEventListener('click', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  if (state.mode === 'playing' && state.gregorNpc && Math.hypot(state.px - state.gregorNpc.x, state.pz - state.gregorNpc.z) < 6.4) {
+    openGregorDialogue();
+  }
+});
+boulderBadge?.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); triggerSisyphusBoulder(); });
+candleBadge?.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); triggerGreenCandle(); });
+cinemaSkipBtn?.addEventListener('click', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  if (IS_TOUCH && state.mode === 'cutscene') finishActiveCutscene();
+});
+
+// Unlock iOS Safari WebAudio cleanly on first touch gesture!
+if (IS_TOUCH) {
+  const unlockTouchAudio = () => {
+    window.DoomAudio?.startMusic?.();
+    window.removeEventListener('touchstart', unlockTouchAudio);
+  };
+  window.addEventListener('touchstart', unlockTouchAudio, { passive: true });
+}
 
 function triggerSlide() {
   if (!state.onGround || state.sliding) return;
@@ -4830,6 +4936,10 @@ function triggerDash() {
   if (keys.KeyS || keys.ArrowDown || touchMove.down) { mx -= fx; mz -= fz; }
   if (keys.KeyD) { mx += rx; mz += rz; }
   if (keys.KeyA) { mx -= rx; mz -= rz; }
+  if (Math.hypot(touchMove.x, touchMove.y) > 0.15) {
+    mx += fx * touchMove.y + rx * touchMove.x;
+    mz += fz * touchMove.y + rz * touchMove.x;
+  }
   if (mx === 0 && mz === 0) { mx = fx; mz = fz; }
   const len = Math.hypot(mx, mz) || 1;
   state.dashDirX = mx / len; state.dashDirZ = mz / len;
@@ -5018,12 +5128,12 @@ function loop(now) {
     return [chosen.x + (Math.random() - 0.5) * 6, chosen.z + (Math.random() - 0.5) * 6];
   };
 
-  // Quest 2 Ouroboros Respawner (keeps 9 scattered Ouroboros patrolling across districts!)
+  // Quest 2 Ouroboros Respawner (keeps 9 desktop / 6 mobile scattered Ouroboros patrolling!)
   if (state.questStage === 2 && state.nagaShards < 10) {
     const liveOuro = state.enemies.filter((en) => en.alive && en.kind === 'ouroboros').length;
-    if (liveOuro < 9) {
+    if (liveOuro < (IS_MOBILE ? 6 : 9)) {
       state.ouroRespawnT += simDt;
-      if (state.ouroRespawnT >= 3.6) {
+      if (state.ouroRespawnT >= (IS_MOBILE ? 4.4 : 3.6)) {
         state.ouroRespawnT = 0;
         const spot = pickDistributedNode(28, 108, 12);
         if (spot) {
@@ -5034,11 +5144,11 @@ function loop(now) {
     }
   }
 
-  // Restored High-Density Ambient District Respawner (maintains ~28 lively patrolling mobs across all 5 districts!)
+  // Restored High-Density Ambient District Respawner (28 desktop / 18 mobile lively patrolling mobs!)
   const liveAmbient = state.enemies.filter((en) => en.alive && !en.isBoss && !en.miniBoss).length;
-  if (liveAmbient < 28) {
+  if (liveAmbient < (IS_MOBILE ? 18 : 28)) {
     state.ambientRespawnT += simDt;
-    if (state.ambientRespawnT >= 3.8) {
+    if (state.ambientRespawnT >= (IS_MOBILE ? 4.8 : 3.8)) {
       state.ambientRespawnT = 0;
       const spot = pickDistributedNode(30, 114, 13);
       if (spot) {
@@ -5148,8 +5258,13 @@ function loop(now) {
   if (keys.KeyS || keys.ArrowDown || touchMove.down) { inX -= fx; inZ -= fz; }
   if (keys.KeyD) { inX += rx; inZ += rz; strafeInput += 1; }
   if (keys.KeyA) { inX -= rx; inZ -= rz; strafeInput -= 1; }
+  if (Math.hypot(touchMove.x, touchMove.y) > 0.08) {
+    inX += fx * touchMove.y + rx * touchMove.x;
+    inZ += fz * touchMove.y + rz * touchMove.x;
+    strafeInput += touchMove.x;
+  }
   const inLen = Math.hypot(inX, inZ);
-  if (inLen > 0) { inX /= inLen; inZ /= inLen; }
+  if (inLen > 1.0) { inX /= inLen; inZ /= inLen; }
 
   const prevFov = camera.fov;
   if (state.dashTime > 0) {

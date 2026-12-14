@@ -2,12 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#000000" />
   <title>NYNM // PURGE 2026 — Hand-Inked Graphic Novel FPS</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;900&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@600;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=25" />
+  <link rel="stylesheet" href="style.css?v=26" />
   <script type="importmap">
     {
       "imports": {
@@ -49,8 +51,8 @@
       <div class="quest-title" id="questTitle">FIND GREGOR</div>
     </aside>
 
-    <!-- Context Interact Prompt (Only shown near Gregor) -->
-    <div class="interact-prompt" id="interactPrompt" hidden>[E] TALK TO GREGOR</div>
+    <!-- Context Interact Prompt (Clickable on Mobile Touch + [E] on Desktop!) -->
+    <button type="button" class="interact-prompt" id="interactPrompt" hidden>[E] TALK TO GREGOR</button>
 
     <!-- Minimal Boss Health Bar (Dark Souls style, only when boss active) -->
     <div class="boss-hud" id="bossBarWrap" hidden>
@@ -99,8 +101,8 @@
         <button type="button" class="w-tab is-on" data-w="0">1 SG</button>
         <button type="button" class="w-tab" data-w="1">2 .44</button>
         <button type="button" class="w-tab is-locked" data-w="2" id="nagaTab">3 FANG</button>
-        <span class="w-tab is-locked" id="boulderBadge">G SPHERE</span>
-        <span class="w-tab is-locked is-emerald" id="candleBadge">Q CANDLE</span>
+        <button type="button" class="w-tab is-locked" id="boulderBadge">G SPHERE</button>
+        <button type="button" class="w-tab is-locked is-emerald" id="candleBadge">Q CANDLE</button>
       </div>
       <div class="ammo-readout">
         <strong id="hudClip">2</strong><span> / </span><span id="hudReserve">26</span>
@@ -112,18 +114,23 @@
       <div class="reload-note" id="reloadNote"></div>
     </div>
 
-    <!-- Mobile Touch Controls -->
+    <!-- Mobile Dual-Stick + Multi-Touch FPS Controls (Hidden on Desktop!) -->
+    <div class="touch-look-zone" id="touchLookZone" aria-hidden="true"></div>
+    <div class="touch-top-bar" id="touchTopBar">
+      <button type="button" class="t-mini" id="tLight">LIGHT</button>
+      <button type="button" class="t-mini" id="tPause">MENU</button>
+    </div>
     <div class="touch-controls" id="touchControls">
-      <div class="touch-left">
-        <button type="button" class="t-pad" data-move="up">▲</button>
-        <div class="t-mid">
-          <button type="button" class="t-pad" data-move="left">◀</button>
-          <button type="button" class="t-pad" data-move="down">▼</button>
-          <button type="button" class="t-pad" data-move="right">▶</button>
-        </div>
+      <div class="touch-stick-base" id="touchStickBase" aria-label="Move Joystick">
+        <div class="touch-stick-ring"></div>
+        <div class="touch-stick-knob" id="touchStickKnob"></div>
       </div>
       <div class="touch-right">
-        <button type="button" class="t-act" id="tDash">DASH</button>
+        <div class="touch-sub-row">
+          <button type="button" class="t-act is-sm" id="tReload">R</button>
+          <button type="button" class="t-act is-sm" id="tDash">DASH</button>
+          <button type="button" class="t-act is-sm" id="tJump">JUMP</button>
+        </div>
         <button type="button" class="t-act is-fire" id="tFire">FIRE</button>
       </div>
     </div>
@@ -210,6 +217,7 @@
     <div class="cinema-bar is-bot"></div>
     <div class="cinema-subtitle" id="cinemaSubtitle" hidden></div>
     <div class="cinema-skip-hint" id="cinemaSkipHint">PRESS <b>[SPACE]</b> TO SKIP</div>
+    <button type="button" class="cinema-skip-btn" id="cinemaSkipBtn" hidden>SKIP ▸</button>
   </div>
 
   <!-- SECRET ACHIEVEMENT TOAST ([SECRET ENDING: NEW YEAR, NEW ME]) -->
@@ -265,7 +273,7 @@
     </div>
   </div>
 
-  <script src="js/audio.js?v=25"></script>
-  <script type="module" src="js/game.js?v=25"></script>
+  <script src="js/audio.js?v=26"></script>
+  <script type="module" src="js/game.js?v=26"></script>
 </body>
 </html>
