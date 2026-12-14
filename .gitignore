@@ -1,0 +1,18 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+
+# Dependencies & local env
+node_modules/
+.env
+.env.local
+.env.*.local

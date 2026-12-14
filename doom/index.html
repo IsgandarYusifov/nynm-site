@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NYNM // PURGE 2026 — Hand-Inked Graphic Novel FPS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;900&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@600;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css?v=23" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="theme-alley">
+  <!-- FULLSCREEN 3D INK-NOIR WEBGL VIEWPORT -->
+  <div id="viewport"></div>
+  <div id="fxOverlay"></div>
+
+  <!-- COMIC DASH SPEEDLINES OVERLAY (Flashes on Shift Dash!) -->
+  <div id="speedLines" class="speed-lines" aria-hidden="true"></div>
+
+  <!-- =========================================================
+       ULTRA-MINIMAL IMMERSIVE HORROR-COMIC HUD (100% ENGLISH)
+       ========================================================= -->
+  <div id="gameHud" class="game-hud" hidden>
+    <!-- Hidden legacy stat hooks kept for ESC menu sync only -->
+    <div hidden>
+      <span id="hudMapName"></span>
+      <span id="hudAnchors"></span>
+      <span id="hudKills"></span>
+      <span id="hudTimer"></span>
+      <button type="button" id="switchMapBtn"></button>
+      <button type="button" id="musicToggle"></button>
+    </div>
+
+    <!-- Whisper-thin Borderless Horizon Compass (Top-Center) -->
+    <div class="compass-wrap" aria-hidden="true">
+      <canvas id="compassCanvas" width="380" height="32"></canvas>
+    </div>
+
+    <!-- Single-Line Minimal Objective Whisper (Top-Left, Zero Box!) -->
+    <aside class="quest-box" id="questBox">
+      <div class="quest-title" id="questTitle">FIND GREGOR</div>
+    </aside>
+
+    <!-- Context Interact Prompt (Only shown near Gregor) -->
+    <div class="interact-prompt" id="interactPrompt" hidden>[E] TALK TO GREGOR</div>
+
+    <!-- Minimal Boss Health Bar (Dark Souls style, only when boss active) -->
+    <div class="boss-hud" id="bossBarWrap" hidden>
+      <div class="boss-name" id="bossName">BOBO — BEAR MARKET DESTROYER</div>
+      <div class="boss-bar"><div class="boss-fill" id="bossFill"></div></div>
+    </div>
+
+    <!-- Off-Screen Quest Target Directional Pointer (Screen-Edge Arrow + Distance) -->
+    <div class="edge-marker" id="edgeMarker" hidden>
+      <span class="edge-arrow" id="edgeArrow">▲</span>
+      <span class="edge-label" id="edgeLabel">SISYPHUS · 42m</span>
+    </div>
+
+    <!-- Subtle Alert, Kill Feed & Dramatic Center Awakening / Cutscene Banner -->
+    <div class="alert-toast" id="alertBanner"></div>
+    <div class="cinematic-banner" id="cinematicBanner" hidden></div>
+    <div class="kill-feed" id="killFeed"></div>
+
+    <!-- Minimal High-Contrast Crosshair -->
+    <div class="crosshair" id="crosshair">
+      <span class="ch-l"></span><span class="ch-r"></span>
+      <span class="ch-t"></span><span class="ch-b"></span>
+      <span class="ch-dot"></span>
+      <div class="hitmarker" id="hitmarker"></div>
+    </div>
+
+    <!-- Bottom-Left: Clean Vitals (HP + Thin Armor when > 0 + Subtle Pepe Heart Pip) -->
+    <div class="hud-hp-wrap">
+      <div class="status-warn" id="statusWarn" hidden></div>
+      <div class="armor-row" id="armorRow" hidden>
+        <span class="armor-lbl" id="hudArmor">0</span>
+        <div class="armor-bar-outer"><div class="armor-bar-fill" id="armorBarFill"></div></div>
+      </div>
+      <div class="hp-top">
+        <span class="pepe-pip" id="pepeBadge" title="4chan Heart of Pepe">♥</span>
+        <span class="hp-txt"><strong id="hudHp">200</strong></span>
+      </div>
+      <div class="hp-bar-outer">
+        <div class="hp-bar-fill" id="hpBarFill"></div>
+      </div>
+    </div>
+
+    <!-- Bottom-Right: Minimal Ammo + Unlocked Weapons Only (Zero Keybind Essay!) -->
+    <div class="hud-ammo-wrap">
+      <div class="wpn-tabs">
+        <button type="button" class="w-tab is-on" data-w="0">1 SG</button>
+        <button type="button" class="w-tab" data-w="1">2 .44</button>
+        <button type="button" class="w-tab is-locked" data-w="2" id="nagaTab">3 FANG</button>
+        <span class="w-tab is-locked" id="boulderBadge">G SPHERE</span>
+        <span class="w-tab is-locked is-emerald" id="candleBadge">Q CANDLE</span>
+      </div>
+      <div class="ammo-readout">
+        <strong id="hudClip">2</strong><span> / </span><span id="hudReserve">26</span>
+      </div>
+      <div class="shell-icons" id="shellIcons">
+        <span class="shell-pip is-full"></span>
+        <span class="shell-pip is-full"></span>
+      </div>
+      <div class="reload-note" id="reloadNote"></div>
+    </div>
+
+    <!-- Mobile Touch Controls -->
+    <div class="touch-controls" id="touchControls">
+      <div class="touch-left">
+        <button type="button" class="t-pad" data-move="up">▲</button>
+        <div class="t-mid">
+          <button type="button" class="t-pad" data-move="left">◀</button>
+          <button type="button" class="t-pad" data-move="down">▼</button>
+          <button type="button" class="t-pad" data-move="right">▶</button>
+        </div>
+      </div>
+      <div class="touch-right">
+        <button type="button" class="t-act" id="tDash">DASH</button>
+        <button type="button" class="t-act is-fire" id="tFire">FIRE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       2-MAP GRAPHIC NOVEL SELECTOR MENU (Soft-Contrast Ink Noir)
+       ========================================================= -->
+  <div id="menuOverlay" class="menu-overlay">
+    <div class="menu-scrim"></div>
+
+    <header class="menu-head">
+      <div class="menu-brand">$NYNM // <span>PURGE 2026</span></div>
+      <div class="menu-head-right">
+        <span id="loadStatus" class="load-pill">LOADING INK WORLD...</span>
+        <a href="../index.html" class="back-site">← BACK TO $NYNM SITE</a>
+      </div>
+    </header>
+
+    <main class="menu-main">
+      <div class="menu-intro">
+        <p class="eyebrow">NEW YEAR, NEW ME · 280×280M SCULPTED LOVECRAFTIAN CITY</p>
+        <h1 class="menu-h1">EXPLORE <em>2026.</em></h1>
+        <p class="menu-copy">
+          One sprawling hand-inked open city with 5 connected districts, rooftops, snow slide-jumps, double jump &amp; 7 meme enemies. Pick your starting district.
+        </p>
+      </div>
+
+      <div class="map-cards">
+        <!-- SPAWN 01: WEST — 3:00 AM INK ALLEYS & COURTYARDS -->
+        <article class="map-card" data-map="alley">
+          <div class="map-thumb">
+            <img src="ink/preview_alley.jpg?v=6" alt="West District: 3:00 AM Ink Alleys" />
+            <span class="map-badge is-red">WEST SPAWN · INK ALLEYS</span>
+          </div>
+          <div class="map-info">
+            <div class="map-meta">OPEN WORLD · WEST COURTYARD → FULL 5-DISTRICT CITY</div>
+            <h2>3:00 AM INK ALLEYS</h2>
+            <p>
+              Start in the snowy back alleys &amp; fire-escape courtyards (Anchor #1), then freely roam east into Midnight Plaza, Start Monday Gym, Red Candle Underpass &amp; Dawn 2027.
+            </p>
+            <button type="button" class="play-map-btn" data-launch="alley" disabled>LOADING...</button>
+          </div>
+        </article>
+
+        <!-- SPAWN 02: CENTER — MIDNIGHT FIREWORKS PLAZA -->
+        <article class="map-card" data-map="avenue">
+          <div class="map-thumb">
+            <img src="ink/preview_avenue.jpg?v=6" alt="Central District: Midnight Fireworks Plaza" />
+            <span class="map-badge">CENTER SPAWN · OPEN PLAZA</span>
+          </div>
+          <div class="map-info">
+            <div class="map-meta">OPEN WORLD · CENTRAL HUB · 360° STREETS &amp; ROOFTOPS</div>
+            <h2>MIDNIGHT FIREWORKS PLAZA</h2>
+            <p>
+              Drop straight into the wide open snowy city intersection beneath NEW YEAR, NEW ME. &amp; $NYNM billboards — hunt the 3 Anchors across all 5 districts and face OLD YOU.
+            </p>
+            <button type="button" class="play-map-btn" data-launch="avenue" disabled>LOADING...</button>
+          </div>
+        </article>
+      </div>
+
+      <footer class="menu-foot">
+        <div class="ctrl-strip">
+          <span><b>WASD</b> Sprint</span>
+          <span><b>C / CTRL</b> Snow Slide</span>
+          <span><b>2× SPACE</b> Double Jump &amp; Mantle</span>
+          <span><b>SHIFT</b> 2× Air-Dash</span>
+          <span><b>1 / 2 / R / F</b> Weapons &amp; Shove</span>
+          <span><b>ESC</b> Ink Menu</span>
+        </div>
+        <div class="best-line" id="startBestLine">BREAK 3 ANCHORS → DEFEAT OLD YOU (2026)</div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- LOVECRAFTIAN 1993 DOS HORROR COMIC IN-GAME MENU (Emerges from pure #000000 liquid ink!) -->
+  <div id="pauseScreen" class="ink-esc-menu" hidden></div>
+
+  <!-- CINEMA LETTERBOX BARS & SPACE-ONLY SKIP INDICATOR (Active during 3D Cutscenes!) -->
+  <div id="cinemaOverlay" class="cinema-overlay" hidden>
+    <div class="cinema-bar is-top"></div>
+    <div class="cinema-bar is-bot"></div>
+    <div class="cinema-subtitle" id="cinemaSubtitle" hidden></div>
+    <div class="cinema-skip-hint" id="cinemaSkipHint">PRESS <b>[SPACE]</b> TO SKIP</div>
+  </div>
+
+  <!-- GREGOR / SISYPHUS STEP-BY-STEP DIALOGUE MODAL (STRICTLY SPACE TO ADVANCE!) -->
+  <div id="gregorModal" class="gregor-modal" hidden>
+    <div class="gregor-panel">
+      <div class="gregor-head">
+        <span class="gregor-speaker">GREGOR // THE BED BUG</span>
+        <span class="gregor-stage" id="gregorStageTag">ACT I</span>
+      </div>
+      <h3 class="gregor-title" id="gregorTitle">LEGACY OF MASTER PEPE</h3>
+      <div class="gregor-body" id="gregorBody"></div>
+      <div class="gregor-quest-preview" id="gregorQuestPreview"></div>
+      <div class="gregor-actions">
+        <span class="gregor-step-ind" id="gregorStepInd">1 / 1</span>
+        <button type="button" class="gregor-btn" id="gregorAcceptBtn">[SPACE] CONTINUE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- VICTORY / GAME OVER MODAL -->
+  <div id="endScreen" class="modal-ink" hidden>
+    <div class="modal-box is-wide">
+      <div class="m-kicker" id="endKicker">STAGE CLEARED</div>
+      <h2 id="endTitle">2026 <em>PURGED.</em></h2>
+      <p class="m-sub" id="endSub">Old habits left behind in the snow.</p>
+      <div class="end-stats">
+        <div><small>SCORE</small><strong id="endScore">0</strong></div>
+        <div><small>TIME</small><strong id="endTime">00:00.0</strong></div>
+        <div><small>PURGED</small><strong id="endKills">0/14</strong></div>
+      </div>
+      <div class="m-btns">
+        <button type="button" class="m-act is-white" id="playAgainBtn">PLAY AGAIN</button>
+        <button type="button" class="m-act" id="playOtherMapBtn">PLAY OTHER MAP →</button>
+        <a href="#" target="_blank" rel="noopener noreferrer" class="m-act" id="shareXBtn">POST TO X ↗</a>
+        <button type="button" class="m-act" id="endMenuBtn">MAP MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/audio.js?v=23"></script>
+  <script type="module" src="js/game.js?v=23"></script>
+</body>
+</html>
