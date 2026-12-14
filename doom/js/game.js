@@ -19,8 +19,10 @@ const MAX_HP = 200; // Doubled Wojak Max HP (2.0x!)
 const GREEN_CANDLE_BASE_DMG = 90;         // Effective 252 dmg while Awakened (2.8x); +3 flat per kill -> +63 (+70% exact!)
 const GREEN_CANDLE_TARGET_BONUS = 63;     // +70% above 90 base (21 valley mob kills x +3 flat!)
 const BEST_KEY = 'nynm_openworld_v10_best';
-const IS_TOUCH = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || Boolean(window.matchMedia?.('(pointer: coarse)').matches);
-const IS_MOBILE = IS_TOUCH && Math.min(window.innerWidth, window.innerHeight) <= 920;
+// Strictly detect phones/tablets ONLY (NEVER treat Windows touchscreen laptops as touch-only!)
+const IS_COARSE_ONLY = Boolean(window.matchMedia?.('(pointer: coarse) and (hover: none)').matches);
+const IS_TOUCH = IS_COARSE_ONLY;
+const IS_MOBILE = IS_COARSE_ONLY && Math.min(window.innerWidth, window.innerHeight) <= 920;
 
 function damp(cur, target, lambda, dt) {
   return cur + (target - cur) * (1 - Math.exp(-lambda * dt));
@@ -1768,9 +1770,9 @@ function buildOpenWorldCity() {
     levelGroup.add(grp);
   };
 
-  buildRuinedOverpass(0, 14.5, 64, 54, 0);           // Broken Highway Overpass towering over Sunken South Trench!
-  buildRuinedOverpass(-74, 14.2, 0, 52, Math.PI/2);  // West Hillside collapsed viaduct
-  buildRuinedOverpass( 74, 14.2, 0, 52, Math.PI/2);  // East Industrial Ridge collapsed viaduct
+  buildRuinedOverpass(0, 14.5, 64, 42, 0);           // Broken Highway Overpass towering over Sunken South Trench!
+  buildRuinedOverpass(-74, 14.2, 0, 36, Math.PI/2);  // West Hillside collapsed viaduct (clear of Catacomb Inn!)
+  buildRuinedOverpass( 74, 14.2, 0, 36, Math.PI/2);  // East Industrial Ridge collapsed viaduct (clear of Foundry 09!)
 
   // Exposed Skeletal Steel Skyscraper Girders atop Hero Corner Buildings (grounded to building roof heights!)
   [[-38, 18, -36], [38, 20, -36], [-38, 16, 36], [38, 18, 36]].forEach(([rx, bh, rz], idx) => {
@@ -4622,7 +4624,7 @@ function updateHUD() {
 
 const keys = {};
 function safePointerLock() {
-  if (IS_TOUCH) return;
+  if (IS_COARSE_ONLY) return;
   try { const r = renderer.domElement.requestPointerLock?.(); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch {}
 }
 
@@ -4792,24 +4794,37 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('wheel', () => { if (state.mode === 'playing') selectWeapon(state.wpn === 0 ? 1 : 0); }, { passive: true });
 
-viewport.addEventListener('mousedown', (e) => {
-  if (IS_TOUCH || state.mode !== 'playing') return;
-  if (document.pointerLockElement !== renderer.domElement) safePointerLock();
+let pcDragLook = false, pcLastX = 0, pcLastY = 0;
+viewport.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' || state.mode !== 'playing') return;
+  if (document.pointerLockElement !== renderer.domElement) {
+    safePointerLock();
+    pcDragLook = true; pcLastX = e.clientX; pcLastY = e.clientY;
+  }
   if (e.button === 0) fireCurrentWeapon();
   if (e.button === 2) triggerMeleeShove();
 });
+window.addEventListener('pointerup', () => { pcDragLook = false; });
 viewport.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('mousemove', (e) => {
   if (state.mode !== 'playing') return;
   if (document.pointerLockElement === renderer.domElement) {
-    state.yaw -= e.movementX * 0.0021;
-    state.pitch = Math.max(-0.56, Math.min(0.56, state.pitch - e.movementY * 0.0017));
+    const mx = Math.max(-120, Math.min(120, e.movementX || 0));
+    const my = Math.max(-120, Math.min(120, e.movementY || 0));
+    state.yaw -= mx * 0.0022;
+    state.pitch = Math.max(-1.38, Math.min(1.38, state.pitch - my * 0.0020));
+  } else if (pcDragLook) {
+    const dx = e.clientX - pcLastX, dy = e.clientY - pcLastY;
+    pcLastX = e.clientX; pcLastY = e.clientY;
+    state.yaw -= dx * 0.0036;
+    state.pitch = Math.max(-1.38, Math.min(1.38, state.pitch - dy * 0.0032));
   }
 });
 
 document.addEventListener('pointerlockchange', () => {
-  if (state.mode === 'playing' && document.pointerLockElement !== renderer.domElement && !IS_TOUCH) {
+  if (document.pointerLockElement === renderer.domElement) pcDragLook = false;
+  if (state.mode === 'playing' && document.pointerLockElement !== renderer.domElement && !IS_COARSE_ONLY) {
     inkMenu.open();
   }
 });
@@ -4872,7 +4887,7 @@ touchLookZone?.addEventListener('pointermove', (e) => {
   const dx = e.clientX - lookLastX, dy = e.clientY - lookLastY;
   lookLastX = e.clientX; lookLastY = e.clientY;
   state.yaw -= dx * 0.0046;
-  state.pitch = Math.max(-0.58, Math.min(0.58, state.pitch - dy * 0.0036));
+  state.pitch = Math.max(-1.38, Math.min(1.38, state.pitch - dy * 0.0038));
 });
 const resetTouchLook = (e) => { if (e.pointerId === lookPointerId) lookPointerId = null; };
 touchLookZone?.addEventListener('pointerup', resetTouchLook);
