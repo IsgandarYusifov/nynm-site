@@ -1971,30 +1971,34 @@ function buildOpenWorldCity() {
   state.colliders.push({ minX: -9.1, maxX: -5.9, minZ: 4.5, maxZ: 7.9, topY: gregY + 1.55, blocksLOS: false });
 
   // =========================================================================
-  // RESTORED HIGH-DENSITY LIVING VALLEY POPULATION (34 DISTRIBUTED MOBS ACROSS ALL 5 DISTRICTS!)
+  // 2x HIGH-DENSITY LIVING VALLEY POPULATION (64 DISTRIBUTED MOBS ACROSS ALL 5 DISTRICTS!)
   // Every enemy spawns on verified open ground (never inside buildings/cars) and patrols its district!
-  // Essential for lively action & farming the +70% Green Candle training quest!
   // CRITICAL: Sisyphus is NOT on the map by default — spawns ONLY when Gregor triggers Quest 1 or Quest 3!
   // =========================================================================
-  // 10 Ouroboros Wheel-Serpents roaming outer avenues & flanks
+  // 20 Ouroboros Wheel-Serpents roaming outer avenues, ridges & trenches
   [[-46, -12], [46, 12], [-14, -48], [14, -48], [-64, 16], [64, -18],
-   [-16, 56], [16, 62], [-86, -18], [86, 18]].forEach(([x, z]) => {
+   [-16, 56], [16, 62], [-86, -18], [86, 18], [-32, -16], [32, 16],
+   [-104, 14], [104, -16], [-18, -78], [18, -78], [-12, 38], [12, 42],
+   [-70, -18], [70, 18]].forEach(([x, z]) => {
     spawnEnemy('ouroboros', x, z);
   });
 
-  // 9 Hollow Doomers patrolling side streets, hills & plazas
+  // 18 Hollow Doomers patrolling side streets, hills & plazas
   [[-58, -16], [-88, 12], [58, 18], [88, -16], [-20, 44], [22, -66],
-   [-110, 4], [110, -6], [0, -62]].forEach(([x, z]) => {
+   [-110, 4], [110, -6], [0, -62], [-42, 14], [42, -14], [-78, 18],
+   [78, -18], [-16, 76], [16, 76], [-24, -100], [24, -100], [0, 52]].forEach(([x, z]) => {
     spawnEnemy('doomer', x, z);
   });
 
-  // 7 Bear Acolytes holding ridges, avenues & trench approaches
-  [[-16, -72], [16, -72], [-104, -14], [106, 14], [0, 68], [-56, 8], [56, -8]].forEach(([x, z]) => {
+  // 14 Bear Acolytes holding ridges, avenues & trench approaches
+  [[-16, -72], [16, -72], [-104, -14], [106, 14], [0, 68], [-56, 8], [56, -8],
+   [-82, 16], [82, -16], [-22, -40], [22, -40], [-18, 92], [18, 92], [0, -110]].forEach(([x, z]) => {
     spawnEnemy('acolyte', x, z);
   });
 
-  // 6 Liquidation Bears guarding outer yards, north approach & sunken trench
-  [[-82, -10], [84, 8], [-16, 98], [16, 98], [-14, -104], [14, -104]].forEach(([x, z]) => {
+  // 10 Liquidation Bears guarding outer yards, north approach & sunken trench
+  [[-82, -10], [84, 8], [-16, 98], [16, 98], [-14, -104], [14, -104],
+   [-114, -8], [114, 10], [-20, 64], [20, 64]].forEach(([x, z]) => {
     spawnEnemy('bear', x, z);
   });
 
@@ -2302,13 +2306,13 @@ function pickPatrolWaypoint(homeX, homeZ, rad = 1.2) {
 
 function spawnEnemy(kind, x, z, isBoss = false) {
   const defs = {
-    doomer:     { name: 'HOLLOW DOOMER', key: 'mob_doomer', scale: 1.12, hp: 130, speed: 6.4, ranged: false, dmg: 14, pts: 200, radius: 0.95, h: 2.3, flank: (Math.random() < 0.5 ? -0.55 : 0.55), teleDur: 0.20, boltCol: 0xebe6d8 },
-    acolyte:    { name: 'BEAR ACOLYTE', key: 'mob_acolyte', scale: 1.10, hp: 185, speed: 4.5, ranged: true, dmg: 15, pts: 320, radius: 1.05, h: 2.8, flank: (Math.random() < 0.5 ? -0.32 : 0.32), teleDur: 0.32, boltCol: 0xebe6d8, chaos: true },
-    bear:       { name: 'LIQUIDATION BEAR', key: 'mob_bear', scale: 1.16, hp: 310, speed: 5.8, ranged: false, dmg: 22, pts: 420, radius: 1.32, h: 3.1, flank: 0.18, teleDur: 0.28, boltCol: 0xebe6d8, chaos: true },
-    ouroboros:  { name: 'OUROBOROS', key: 'mob_ouroboros', scale: 1.10, hp: 155, speed: 8.6, ranged: false, dmg: 16, pts: 280, radius: 1.18, h: 2.3, flank: 0, teleDur: 0.16, boltCol: 0xebe6d8, chaos: true },
+    doomer:     { name: 'HOLLOW DOOMER', key: 'mob_doomer', scale: 1.12, hp: 208, speed: 7.0, ranged: false, dmg: 22, pts: 240, radius: 0.95, h: 2.3, flank: (Math.random() < 0.5 ? -0.55 : 0.55), teleDur: 0.18, boltCol: 0xebe6d8 },
+    acolyte:    { name: 'BEAR ACOLYTE', key: 'mob_acolyte', scale: 1.10, hp: 296, speed: 5.0, ranged: true, dmg: 24, pts: 380, radius: 1.05, h: 2.8, flank: (Math.random() < 0.5 ? -0.32 : 0.32), teleDur: 0.28, boltCol: 0xebe6d8, chaos: true },
+    bear:       { name: 'LIQUIDATION BEAR', key: 'mob_bear', scale: 1.16, hp: 496, speed: 6.4, ranged: false, dmg: 35, pts: 520, radius: 1.32, h: 3.1, flank: 0.18, teleDur: 0.24, boltCol: 0xebe6d8, chaos: true },
+    ouroboros:  { name: 'OUROBOROS', key: 'mob_ouroboros', scale: 1.10, hp: 248, speed: 9.2, ranged: false, dmg: 26, pts: 340, radius: 1.18, h: 2.3, flank: 0, teleDur: 0.14, boltCol: 0xebe6d8, chaos: true },
     sisyphus:   { name: 'SISYPHUS', key: 'mob_sisyphus', scale: 1.24, hp: 2280, speed: 5.6, ranged: false, dmg: 30, pts: 1800, radius: 1.85, h: 3.3, flank: 0, teleDur: 0.28, boltCol: 0xebe6d8, miniBoss: true },
-    fud_golem:  { name: 'FUD-GOLEM', key: 'boss_fud_golem', scale: 1.26, hp: 920, speed: 3.8, ranged: true, dmg: 24, pts: 1600, radius: 2.0, h: 4.4, flank: 0, teleDur: 0.38, boltCol: 0xebe6d8, chaos: true, miniBoss: true },
-    liquidator: { name: 'THE LIQUIDATOR', key: 'boss_liquidator', scale: 1.18, hp: 740, speed: 7.8, ranged: false, dmg: 24, pts: 1600, radius: 1.38, h: 3.5, flank: 0.52, teleDur: 0.20, boltCol: 0xebe6d8, chaos: true, miniBoss: true },
+    fud_golem:  { name: 'FUD-GOLEM', key: 'boss_fud_golem', scale: 1.26, hp: 1472, speed: 4.1, ranged: true, dmg: 38, pts: 2000, radius: 2.0, h: 4.4, flank: 0, teleDur: 0.34, boltCol: 0xebe6d8, chaos: true, miniBoss: true },
+    liquidator: { name: 'THE LIQUIDATOR', key: 'boss_liquidator', scale: 1.18, hp: 1184, speed: 8.4, ranged: false, dmg: 38, pts: 2000, radius: 1.38, h: 3.5, flank: 0.52, teleDur: 0.18, boltCol: 0xebe6d8, chaos: true, miniBoss: true },
     bobo:       { name: 'BOBO — BEAR MARKET DESTROYER', key: 'boss_bobo_king', scale: 1.38, hp: 2150, speed: 5.4, ranged: true, dmg: 28, pts: 7500, radius: 2.45, h: 5.5, flank: 0, teleDur: 0.36, boltCol: 0xebe6d8, chaos: true },
     dark_wojak: { name: 'DARK WOJAK — THE SHADOW SELF', key: 'proc_dark_wojak', scale: 1.28, hp: 6450, speed: 12.6, ranged: true, dmg: 34, pts: 15000, radius: 1.35, h: 3.1, flank: 0.58, teleDur: 0.24, boltCol: 0xff2820, chaos: true }
   };
@@ -5115,14 +5119,14 @@ function loop(now) {
   state.boulderCD = Math.max(0, state.boulderCD - simDt);
   state.candleCD = Math.max(0, state.candleCD - simDt);
 
-  // Distributed District Respawner (20 scattered nodes across all 5 districts — NEVER clumps or spawns in one spot!)
+  // Distributed District Respawner (36 scattered nodes across all 5 districts — 2x spawn rate & cap, ZERO clumping!)
   const DISTRICT_SPAWN_NODES = [
-    [-48, -14], [-66, 16], [-90, -14], [-108, 12], [-72, -10],
-    [48, 14], [66, -16], [90, 14], [108, -14], [74, 8],
-    [-16, -48], [16, -48], [-18, -72], [18, -72], [0, -102],
-    [-16, 46], [16, 48], [-18, 72], [18, 72], [0, 98]
+    [-48, -14], [-66, 16], [-90, -14], [-108, 12], [-72, -10], [-36, 14], [-82, 18], [-114, -10],
+    [48, 14], [66, -16], [90, 14], [108, -14], [74, 8], [36, -14], [82, -18], [114, 10],
+    [-16, -48], [16, -48], [-18, -72], [18, -72], [0, -102], [-22, -38], [22, -38], [-20, -104], [20, -104], [0, -64],
+    [-16, 46], [16, 48], [-18, 72], [18, 72], [0, 98], [-14, 36], [14, 36], [-20, 96], [20, 96], [0, 66]
   ];
-  const pickDistributedNode = (minDistP = 32, maxDistP = 112, minDistMob = 14) => {
+  const pickDistributedNode = (minDistP = 28, maxDistP = 115, minDistMob = 10) => {
     const scored = [];
     for (let i = 0; i < DISTRICT_SPAWN_NODES.length; i++) {
       if (state.recentSpawnSpots.includes(i)) continue;
@@ -5139,19 +5143,19 @@ function loop(now) {
     if (!scored.length) return null;
     const chosen = scored[Math.floor(Math.random() * scored.length)];
     state.recentSpawnSpots.push(chosen.idx);
-    if (state.recentSpawnSpots.length > 5) state.recentSpawnSpots.shift();
+    if (state.recentSpawnSpots.length > 7) state.recentSpawnSpots.shift();
     // Add slight organic street jitter so spawns never repeat pixel-identically
     return [chosen.x + (Math.random() - 0.5) * 6, chosen.z + (Math.random() - 0.5) * 6];
   };
 
-  // Quest 2 Ouroboros Respawner (keeps 9 desktop / 6 mobile scattered Ouroboros patrolling!)
+  // Quest 2 Ouroboros Respawner (2x density: 18 desktop / 12 mobile, 2x faster respawn!)
   if (state.questStage === 2 && state.nagaShards < 10) {
     const liveOuro = state.enemies.filter((en) => en.alive && en.kind === 'ouroboros').length;
-    if (liveOuro < (IS_MOBILE ? 6 : 9)) {
+    if (liveOuro < (IS_MOBILE ? 12 : 18)) {
       state.ouroRespawnT += simDt;
-      if (state.ouroRespawnT >= (IS_MOBILE ? 4.4 : 3.6)) {
+      if (state.ouroRespawnT >= (IS_MOBILE ? 2.2 : 1.8)) {
         state.ouroRespawnT = 0;
-        const spot = pickDistributedNode(28, 108, 12);
+        const spot = pickDistributedNode(26, 112, 9);
         if (spot) {
           spawnEnemy('ouroboros', spot[0], spot[1]);
           state.totalEnemies = state.enemies.length;
@@ -5160,13 +5164,13 @@ function loop(now) {
     }
   }
 
-  // Restored High-Density Ambient District Respawner (28 desktop / 18 mobile lively patrolling mobs!)
+  // 2x High-Density Ambient District Respawner (56 desktop / 34 mobile lively patrolling mobs, 2x faster!)
   const liveAmbient = state.enemies.filter((en) => en.alive && !en.isBoss && !en.miniBoss).length;
-  if (liveAmbient < (IS_MOBILE ? 18 : 28)) {
+  if (liveAmbient < (IS_MOBILE ? 34 : 56)) {
     state.ambientRespawnT += simDt;
-    if (state.ambientRespawnT >= (IS_MOBILE ? 4.8 : 3.8)) {
+    if (state.ambientRespawnT >= (IS_MOBILE ? 2.4 : 1.9)) {
       state.ambientRespawnT = 0;
-      const spot = pickDistributedNode(30, 114, 13);
+      const spot = pickDistributedNode(28, 116, 10);
       if (spot) {
         const pool = ['doomer', 'ouroboros', 'acolyte', 'bear', 'doomer', 'ouroboros'];
         const kind = pool[Math.floor(Math.random() * pool.length)];
