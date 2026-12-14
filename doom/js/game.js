@@ -11,6 +11,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { InkMenuTransition } from './inkMenu.js?v=12';
 import { ComicEscMenu } from './comicEscMenu.js?v=12';
+import { ComicDialogueRenderer } from './comicDialogue.js?v=24';
 
 const EYE_H = 1.72;
 const WORLD_HALF = 134;
@@ -100,6 +101,10 @@ const questTitle = document.getElementById('questTitle');
 const questSub = document.getElementById('questSub');
 const interactPrompt = document.getElementById('interactPrompt');
 const gregorModal = document.getElementById('gregorModal');
+const comicDialogue = new ComicDialogueRenderer(
+  document.getElementById('dialogueInkCanvas'),
+  document.getElementById('dialoguePortraitCanvas')
+);
 const gregorSpeaker = document.querySelector('.gregor-speaker');
 const gregorStageTag = document.getElementById('gregorStageTag');
 const gregorTitle = document.getElementById('gregorTitle');
@@ -1018,7 +1023,7 @@ const state = {
   mode: 'loading',
   spawnKey: 'avenue',
   district: 'MIDNIGHT FIREWORKS PLAZA',
-  px: 0, py: 0, pz: 14, vx: 0, vy: 0, vz: 0,
+  px: 0, py: 0, pz: 14, vx: 0, vy: 0, vz: 0, smoothPy: 0,
   onGround: true, coyoteT: 0, jumpBufT: 0, jumpsLeft: 2,
   sliding: false, slideT: 0, slideDirX: 0, slideDirZ: 0,
   dashCharges: 2, dashRechargeT: 0, dashTime: 0, dashDirX: 0, dashDirZ: 0,
@@ -1034,6 +1039,8 @@ const state = {
   ouroKilled: 0,
   nagaShards: 0,
   ouroRespawnT: 0,
+  ambientRespawnT: 0,
+  recentSpawnSpots: [],
   sisyphus1Defeated: false,
   sisyphusSpawned1: false,
   sisyphusSpawned2: false,
@@ -1617,8 +1624,8 @@ function buildOpenWorldCity() {
   // =========================================================================
   // DISTRICT 5 (NORTH ACROPOLIS): RED ABYSS CITADEL & GATE OF 2027 (Z: -84..-134, Y = +10.5m!)
   // =========================================================================
-  // Monumental Solid Carved Stone Grand Staircase climbing smoothly from North Boulevard (+7.5m) -> Acropolis (+10.5m)!
-  addSolidStaircase(-16, 16, -83, -96, 7.35, 10.55, 14, concreteMat);
+  // Monumental Solid Carved Stone Grand Staircase aligned seamlessly to exact terrain heights!
+  addSolidStaircase(-16, 16, -83, -96, getTerrainHeight(0, -83), getTerrainHeight(0, -96), 16, concreteMat);
   addBurnBarrel(-18.5, 0, -82);
   addBurnBarrel( 18.5, 0, -82);
   addBurnBarrel(-22.0, 0, -100);
@@ -1904,27 +1911,33 @@ function buildOpenWorldCity() {
   state.colliders.push({ minX: -9.1, maxX: -5.9, minZ: 4.5, maxZ: 7.9, topY: gregY + 1.55, blocksLOS: false });
 
   // =========================================================================
-  // REDUCED AMBIENT MOB POPULATION (~45% FEWER RANDOM MOBS FOR ATMOSPHERIC EXPLORATION!)
+  // LIVING SCATTERED VALLEY POPULATION (26 MOBS DISTRIBUTED ACROSS ALL 5 DISTRICTS!)
+  // Every enemy spawns on verified open ground (never inside buildings/cars) and patrols its district!
   // CRITICAL: Sisyphus is NOT on the map by default — spawns ONLY when Gregor triggers Quest 1 or Quest 3!
   // =========================================================================
-  // 5 well-spaced Ouroboros Wheel-Serpents (Quest 2 respawns safely >= 26m from Wojak!)
-  spawnEnemy('ouroboros', -20, -24);
-  spawnEnemy('ouroboros',  24, -22);
-  spawnEnemy('ouroboros', -52,  10);
-  spawnEnemy('ouroboros',  52,  -8);
-  spawnEnemy('ouroboros',   0,  48);
+  // 8 Ouroboros Wheel-Serpents roaming outer avenues & flanks
+  [[-46, -12], [46, 12], [-14, -48], [14, -48], [-64, 16], [64, -18], [-16, 56], [16, 62]].forEach(([x, z]) => {
+    spawnEnemy('ouroboros', x, z);
+  });
 
-  // Far-District Optional Elite Wardens (East Ridge & West Hillside)
-  spawnEnemy('fud_golem', 98, -10);
-  spawnEnemy('liquidator', -94, -8);
+  // 6 Hollow Doomers patrolling side alleys & hillsides
+  [[-58, -16], [-88, 12], [58, 18], [88, -16], [-20, 44], [22, -66]].forEach(([x, z]) => {
+    spawnEnemy('doomer', x, z);
+  });
 
-  // Reduced Ambient Valley Stalkers (2 Doomers, 2 Acolytes, 2 Bears — down ~50%!)
-  spawnEnemy('doomer', -68,  14);
-  spawnEnemy('doomer',  68, -14);
-  spawnEnemy('acolyte', -14, -74);
-  spawnEnemy('acolyte',  78,  14);
-  spawnEnemy('bear', -14, 84);
-  spawnEnemy('bear',  14, 86);
+  // 5 Bear Acolytes holding ridges & boulevard approaches
+  [[-16, -72], [16, -72], [-104, -14], [106, 14], [0, 68]].forEach(([x, z]) => {
+    spawnEnemy('acolyte', x, z);
+  });
+
+  // 5 Liquidation Bears guarding outer yards & sunken trench (clear of subway cars!)
+  [[-82, -10], [84, 8], [-16, 98], [16, 98], [0, -102]].forEach(([x, z]) => {
+    spawnEnemy('bear', x, z);
+  });
+
+  // 2 Far-District Optional Elite Wardens (East Industrial Ridge & West Hillside Catacombs)
+  spawnEnemy('fud_golem', 102, -10);
+  spawnEnemy('liquidator', -98, -8);
 
   // Supplies grounded cleanly across all 5 sculpted districts!
   [[-46, 0, 'hp'], [46, 0, 'ammo'], [0, 48, 'hp'], [0, -44, 'ammo'],
@@ -1960,6 +1973,44 @@ function spawnAnchor(label, x, y, z) {
   state.anchors.push({ label, x, y, z, grp, core, ring, hp: 160, maxHp: 160, alive: true });
 }
 
+// Guaranteed collision-free spawn resolver (spirals outward so NO mob or boss ever spawns inside a building/car!)
+function findSafeSpawnPos(x, z, radius = 1.2, minPlayerDist = 0, minEnemyDist = 0) {
+  const clearMargin = radius + 0.85;
+  const check = (tx, tz) => {
+    if (Math.abs(tx) > WORLD_HALF - 8 || Math.abs(tz) > WORLD_HALF - 8) return false;
+    const ty = getTerrainHeight(tx, tz);
+    if (isBlocked(tx, tz, ty + 0.55, clearMargin)) return false;
+    if (minPlayerDist > 0 && Math.hypot(tx - state.px, tz - state.pz) < minPlayerDist) return false;
+    if (minEnemyDist > 0) {
+      for (const oe of state.enemies) {
+        if (oe.alive && Math.hypot(tx - oe.x, tz - oe.z) < minEnemyDist) return false;
+      }
+    }
+    return true;
+  };
+  if (check(x, z)) return [x, z];
+  for (let ring = 2.5; ring <= 28; ring += 2.5) {
+    for (let s = 0; s < 16; s++) {
+      const a = (s / 16) * Math.PI * 2;
+      const tx = x + Math.cos(a) * ring;
+      const tz = z + Math.sin(a) * ring;
+      if (check(tx, tz)) return [tx, tz];
+    }
+  }
+  return resolveCircleWallSlide(x, z, getTerrainHeight(x, z) + 0.55, clearMargin);
+}
+
+function pickPatrolWaypoint(homeX, homeZ, rad = 1.2) {
+  for (let tries = 0; tries < 10; tries++) {
+    const a = Math.random() * Math.PI * 2;
+    const d = 8 + Math.random() * 14;
+    const tx = Math.max(-WORLD_HALF + 10, Math.min(WORLD_HALF - 10, homeX + Math.cos(a) * d));
+    const tz = Math.max(-WORLD_HALF + 10, Math.min(WORLD_HALF - 10, homeZ + Math.sin(a) * d));
+    if (!isBlocked(tx, tz, getTerrainHeight(tx, tz) + 0.55, rad + 0.6)) return [tx, tz];
+  }
+  return [homeX, homeZ];
+}
+
 function spawnEnemy(kind, x, z, isBoss = false) {
   const defs = {
     doomer:     { name: 'HOLLOW DOOMER', key: 'mob_doomer', scale: 1.12, hp: 130, speed: 6.4, ranged: false, dmg: 14, pts: 200, radius: 0.95, h: 2.3, flank: (Math.random() < 0.5 ? -0.55 : 0.55), teleDur: 0.20, boltCol: 0xebe6d8 },
@@ -1972,6 +2023,8 @@ function spawnEnemy(kind, x, z, isBoss = false) {
     bobo:       { name: 'BOBO — BEAR MARKET DESTROYER', key: 'boss_bobo_king', scale: 1.38, hp: 2150, speed: 5.4, ranged: true, dmg: 28, pts: 7500, radius: 2.45, h: 5.5, flank: 0, teleDur: 0.36, boltCol: 0xebe6d8, chaos: true }
   };
   const d = defs[kind] || defs.doomer;
+  const [safeX, safeZ] = findSafeSpawnPos(x, z, d.radius);
+  x = safeX; z = safeZ;
   const baseTY = getTerrainHeight(x, z);
   const y = getWorldGroundHeight(x, z, baseTY + 2.0);
   const root = new THREE.Group();
@@ -1990,8 +2043,11 @@ function spawnEnemy(kind, x, z, isBoss = false) {
   root.position.set(x, y, z);
   levelGroup.add(root);
 
+  const [patX, patZ] = pickPatrolWaypoint(x, z, d.radius);
   const en = {
     ...d, kind, isBoss, maxHp: d.hp, x, y, z, vx: 0, vz: 0, root, mesh,
+    homeX: x, homeZ: z, patrolX: patX, patrolZ: patZ, patrolWait: Math.random() * 1.6,
+    alerted: isBoss || kind === 'sisyphus', stuckT: 0, lastX: x, lastZ: z,
     j: {
       torso: mesh.getObjectByName('Torso'), head: mesh.getObjectByName('Head'),
       jaw: mesh.getObjectByName('Jaw'), hammer: mesh.getObjectByName('Hammer'),
@@ -2006,7 +2062,7 @@ function spawnEnemy(kind, x, z, isBoss = false) {
       shinL: mesh.getObjectByName('ShinL'), shinR: mesh.getObjectByName('ShinR'),
       ringPivot: mesh.getObjectByName('RingPivot'), boulderPivot: mesh.getObjectByName('BoulderPivot')
     },
-    aiState: 'IDLE', stateT: 0, animT: Math.random() * 6, atkCD: 0.7 + Math.random() * 0.9,
+    aiState: 'PATROL', stateT: 0, animT: Math.random() * 6, atkCD: 0.7 + Math.random() * 0.9,
     hitFlash: 0, phase2: false, slamCycle: 0, deathFall: 0, alive: true,
     spinStunT: 0, teleCD: 3.8, roamAng: Math.random() * Math.PI * 2, chargeT: 0
   };
@@ -2243,9 +2299,9 @@ function updateQuestMarkers(nowSec) {
 // SOLID WALL-SLIDING COLLISION (PLAYER) + OBSTACLE-AVOIDING STEERING (ENEMIES)
 // =========================================================================
 function resolveCircleWallSlide(x, z, curY = 0, radius = 0.65) {
-  let rx = Math.max(-WORLD_HALF, Math.min(WORLD_HALF, x));
-  let rz = Math.max(-WORLD_HALF, Math.min(WORLD_HALF, z));
-  for (let pass = 0; pass < 2; pass++) {
+  let rx = Math.max(-WORLD_HALF + radius, Math.min(WORLD_HALF - radius, x));
+  let rz = Math.max(-WORLD_HALF + radius, Math.min(WORLD_HALF - radius, z));
+  for (let pass = 0; pass < 3; pass++) {
     for (const c of state.colliders) {
       if (curY >= c.topY - 0.52) continue;
       const cx = Math.max(c.minX, Math.min(rx, c.maxX));
@@ -2255,17 +2311,17 @@ function resolveCircleWallSlide(x, z, curY = 0, radius = 0.65) {
       if (d2 < radius * radius) {
         if (d2 > 0.00001) {
           const d = Math.sqrt(d2);
-          rx += (dx / d) * (radius - d + 0.002);
-          rz += (dz / d) * (radius - d + 0.002);
+          rx += (dx / d) * (radius - d + 0.004);
+          rz += (dz / d) * (radius - d + 0.004);
         } else {
           // Center inside AABB: push cleanly out of nearest edge!
           const dl = Math.abs(rx - c.minX), dr = Math.abs(c.maxX - rx);
           const dt2 = Math.abs(rz - c.minZ), db = Math.abs(c.maxZ - rz);
           const m = Math.min(dl, dr, dt2, db);
-          if (m === dl) rx = c.minX - radius;
-          else if (m === dr) rx = c.maxX + radius;
-          else if (m === dt2) rz = c.minZ - radius;
-          else rz = c.maxZ + radius;
+          if (m === dl) rx = c.minX - radius - 0.05;
+          else if (m === dr) rx = c.maxX + radius + 0.05;
+          else if (m === dt2) rz = c.minZ - radius - 0.05;
+          else rz = c.maxZ + radius + 0.05;
         }
       }
     }
@@ -2274,12 +2330,16 @@ function resolveCircleWallSlide(x, z, curY = 0, radius = 0.65) {
 }
 
 function steerMoveAroundWalls(e, desiredVx, desiredVz, dt, rad = 0.95) {
+  // Always eject first if an entity ever overlaps any collider edge!
+  const [ex, ez] = resolveCircleWallSlide(e.x, e.z, e.y + 0.6, rad);
+  e.x = ex; e.z = ez;
+
   const spd = Math.hypot(desiredVx, desiredVz);
   if (spd < 0.05) return;
   const baseAng = Math.atan2(desiredVz, desiredVx);
-  const lookDist = Math.max(1.6, spd * dt * 4.5);
+  const lookDist = Math.max(rad * 1.45 + 1.0, spd * dt * 5.0);
   const side = e.avoidSide || (e.flank >= 0 ? 1 : -1);
-  const testOffsets = [0, side * 0.65, -side * 0.65, side * 1.25, -side * 1.25, side * 1.9, -side * 1.9];
+  const testOffsets = [0, side * 0.45, -side * 0.45, side * 0.95, -side * 0.95, side * 1.45, -side * 1.45, side * 2.0, -side * 2.0, side * 2.55, -side * 2.55];
 
   let chosenAng = null;
   for (let i = 0; i < testOffsets.length; i++) {
@@ -2288,17 +2348,38 @@ function steerMoveAroundWalls(e, desiredVx, desiredVz, dt, rad = 0.95) {
     const tz = e.z + Math.sin(a) * lookDist;
     const stepX = e.x + Math.cos(a) * spd * dt;
     const stepZ = e.z + Math.sin(a) * spd * dt;
-    if (!isBlocked(tx, tz, e.y + 0.5, rad) && !isBlocked(stepX, stepZ, e.y + 0.5, rad)) {
+    if (!isBlocked(tx, tz, e.y + 0.6, rad) && !isBlocked(stepX, stepZ, e.y + 0.6, rad)) {
       chosenAng = a;
       if (i > 0) e.avoidSide = testOffsets[i] >= 0 ? 1 : -1;
       break;
     }
   }
   if (chosenAng !== null) {
-    const [nx, nz] = resolveCircleWallSlide(e.x + Math.cos(chosenAng) * spd * dt, e.z + Math.sin(chosenAng) * spd * dt, e.y + 0.5, rad);
+    const [nx, nz] = resolveCircleWallSlide(e.x + Math.cos(chosenAng) * spd * dt, e.z + Math.sin(chosenAng) * spd * dt, e.y + 0.6, rad);
     e.x = nx; e.z = nz;
   } else {
+    // Fallback slide along perpendicular tangent + flip side so bosses never freeze on corners!
     e.avoidSide = -side;
+    const escA = baseAng + side * (Math.PI * 0.65);
+    const [nx, nz] = resolveCircleWallSlide(e.x + Math.cos(escA) * spd * dt * 0.85, e.z + Math.sin(escA) * spd * dt * 0.85, e.y + 0.6, rad);
+    e.x = nx; e.z = nz;
+  }
+
+  // Anti-stuck watchdog: if trying to move for >1.1s without net progress, bounce cleanly onto open avenue!
+  e.stuckT = (e.stuckT || 0) + dt;
+  if (e.stuckT >= 1.1) {
+    const moved = Math.hypot(e.x - (e.lastX ?? e.x), e.z - (e.lastZ ?? e.z));
+    if (moved < 0.45) {
+      e.avoidSide = -(e.avoidSide || 1);
+      const [ux, uz] = findSafeSpawnPos(e.x + Math.cos(baseAng + Math.PI * 0.6) * 2.4, e.z + Math.sin(baseAng + Math.PI * 0.6) * 2.4, rad);
+      e.x = ux; e.z = uz;
+      if (e.kind === 'sisyphus') e.roamAng += Math.PI * 0.72;
+      else {
+        const [px, pz] = pickPatrolWaypoint(e.homeX || e.x, e.homeZ || e.z, rad);
+        e.patrolX = px; e.patrolZ = pz;
+      }
+    }
+    e.lastX = e.x; e.lastZ = e.z; e.stuckT = 0;
   }
 }
 
@@ -2508,14 +2589,18 @@ function spawnSisyphusForQuest(truceMode = false) {
   // Remove any leftover Sisyphus body before spawning fresh scripted encounter
   for (let i = state.enemies.length - 1; i >= 0; i--) {
     if (state.enemies[i].kind === 'sisyphus') {
+      if (state.enemies[i].qMarker) levelGroup.remove(state.enemies[i].qMarker);
       levelGroup.remove(state.enemies[i].root);
       state.enemies.splice(i, 1);
     }
   }
-  const sx = truceMode ? -28 : 26;
-  const sz = truceMode ? -34 : -30;
+  // Wide-open North Boulevard coordinates (100% clear of all corner buildings!)
+  const rawX = truceMode ? -4 : 4;
+  const rawZ = truceMode ? -68 : -38;
+  const [sx, sz] = findSafeSpawnPos(rawX, rawZ, 2.2);
   const sis = spawnEnemy('sisyphus', sx, sz, false);
   sis.truceMode = truceMode;
+  sis.alerted = true;
   state.totalEnemies = state.enemies.length;
   window.DoomAudio?.sfxBFG();
   return sis;
@@ -2569,6 +2654,7 @@ function renderDialogueStep() {
   gregorQuestPreview.innerHTML = isLast ? activeDialogue.preview : '<i>Press <b>[SPACE]</b> to continue...</i>';
   if (gregorStepInd) gregorStepInd.textContent = `${activeDialogue.idx + 1} / ${activeDialogue.steps.length}`;
   if (gregorAcceptBtn) gregorAcceptBtn.textContent = isLast ? '[SPACE] ACCEPT' : '[SPACE] NEXT';
+  comicDialogue.setSpeaker(s.speaker, !!s.isThought);
 }
 
 function startStepDialogue(cfg) {
@@ -2582,6 +2668,8 @@ function startStepDialogue(cfg) {
   window.DoomAudio?.sfxMenuSelect?.();
   renderDialogueStep();
   gregorModal.hidden = false;
+  const firstStep = activeDialogue.steps[0];
+  comicDialogue.open(firstStep?.speaker || 'GREGOR', !!firstStep?.isThought);
 }
 
 function advanceDialogueStep() {
@@ -2595,6 +2683,7 @@ function advanceDialogueStep() {
   const doneCb = activeDialogue.onComplete;
   activeDialogue = null;
   gregorModal.hidden = true;
+  comicDialogue.close();
   window.DoomAudio?.setDialogueDuck?.(false);
   if (doneCb) doneCb();
 }
@@ -3435,6 +3524,11 @@ function damageEnemy(enemy, dmg, bypassShield = false) {
     }
   }
   enemy.hp -= dmg;
+  enemy.alerted = true;
+  // Alert nearby allies within 16m when taking gunfire!
+  for (const ally of state.enemies) {
+    if (ally.alive && !ally.alerted && Math.hypot(ally.x - enemy.x, ally.z - enemy.z) < 16) ally.alerted = true;
+  }
   enemy.hitFlash = 0.11;
   enemy.mesh.traverse((o) => {
     if (o.isMesh && !o.userData.isOutline && o.material && o.material.color) {
@@ -3623,25 +3717,28 @@ function poseEnemy3D(e, dt) {
 
   if (e.aiState === 'STAGGER') {
     if (j.torso) j.torso.rotation.x = -0.34;
+    e.root.position.y = e.y;
     return;
   }
   if (e.aiState === 'TELEGRAPH') {
     if (j.torso) j.torso.rotation.x = -0.22;
     if (j.armL) j.armL.rotation.x = -1.75;
     if (j.armR) j.armR.rotation.x = -1.75;
+    e.root.position.y = e.y;
     return;
   }
   if (e.aiState === 'ATTACK') {
     if (j.torso) j.torso.rotation.x = 0.36;
     if (j.armL) j.armL.rotation.x = 0.72;
     if (j.armR) j.armR.rotation.x = 0.88;
+    e.root.position.y = e.y;
     return;
   }
 
-  const moving = e.aiState === 'CHASE';
-  const freq = e.kind === 'alarm' ? 11.5 : (e.isBoss ? 5.6 : 8.5);
-  const swing = moving ? Math.sin(qt * freq) : Math.sin(qt * 2.2) * 0.1;
-  if (j.torso) { j.torso.rotation.x = moving ? 0.12 : 0.03; j.torso.rotation.z = moving ? swing * 0.07 : 0; }
+  const moving = e.aiState === 'CHASE' || e.aiState === 'PATROL';
+  const freq = e.aiState === 'PATROL' ? 4.4 : (e.kind === 'alarm' ? 11.5 : (e.isBoss ? 5.6 : 8.5));
+  const swing = moving ? Math.sin(qt * freq) * (e.aiState === 'PATROL' ? 0.55 : 1.0) : Math.sin(qt * 2.2) * 0.1;
+  if (j.torso) { j.torso.rotation.x = moving ? 0.10 : 0.03; j.torso.rotation.z = moving ? swing * 0.07 : 0; }
   if (j.legL) j.legL.rotation.x = swing * 0.60;
   if (j.legR) j.legR.rotation.x = -swing * 0.60;
   if (j.shinL) j.shinL.rotation.x = Math.max(0, -swing) * 0.52;
@@ -3650,7 +3747,7 @@ function poseEnemy3D(e, dt) {
   if (j.armR) j.armR.rotation.x = swing * 0.52 - 0.22;
   if (j.armL2) j.armL2.rotation.x = swing * 0.42 - 0.2;
   if (j.armR2) j.armR2.rotation.x = -swing * 0.42 - 0.2;
-  e.root.position.y = e.y + (moving ? Math.abs(swing) * (e.isBoss ? 0.20 : 0.12) : 0);
+  e.root.position.y = e.y + (moving ? Math.abs(swing) * (e.isBoss ? 0.18 : 0.10) : 0);
 }
 
 // =========================================================================
@@ -3747,6 +3844,11 @@ function safePointerLock() {
 function showMenu() {
   comicEsc.forceHide();
   inkMenu.forceCloseImmediate();
+  comicDialogue.close();
+  gregorModal.hidden = true;
+  if (cinemaOverlay) cinemaOverlay.hidden = true;
+  activeDialogue = null;
+  state.cutscene = null;
   state.mode = 'menu';
   if (document.pointerLockElement) document.exitPointerLock();
   if (edgeMarker) edgeMarker.hidden = true;
@@ -3768,6 +3870,8 @@ function launchOpenWorld(spawnKey = 'avenue') {
   window.DoomAudio?.setDialogueDuck?.(false);
   state.pepeLevel = 1; state.lastHurtT = -99; state.poisonT = 0; state.panicAura = false;
   state.questStage = 0; state.ouroKilled = 0; state.nagaShards = 0; state.ouroRespawnT = 0;
+  state.ambientRespawnT = 0; state.recentSpawnSpots = [];
+  comicDialogue.close();
   state.sisyphus1Defeated = false; state.sisyphusSpawned1 = false; state.sisyphusSpawned2 = false;
   state.sisyphusTruceDone = false; state.hasEyeOfNaga = false;
   state.hasNagaFang = false; state.hasBoulder = false; state.boulderCD = 0;
@@ -3792,6 +3896,7 @@ function launchOpenWorld(spawnKey = 'avenue') {
   buildOpenWorldCity();
   state.px = sp.pos[0]; state.pz = sp.pos[2];
   state.py = getTerrainHeight(sp.pos[0], sp.pos[2]);
+  state.smoothPy = state.py;
   state.yaw = sp.yaw; state.pitch = 0;
   state.district = sp.name;
 
@@ -4094,23 +4199,63 @@ function loop(now) {
   state.boulderCD = Math.max(0, state.boulderCD - simDt);
   state.candleCD = Math.max(0, state.candleCD - simDt);
 
-  // Quest 2 Ouroboros Respawner (reduced cap 5, longer 9.5s cooldown, >= 26m from Wojak, outside buildings!)
+  // Distributed District Respawner (20 scattered nodes across all 5 districts — NEVER clumps or spawns in one spot!)
+  const DISTRICT_SPAWN_NODES = [
+    [-48, -14], [-66, 16], [-90, -14], [-108, 12], [-72, -10],
+    [48, 14], [66, -16], [90, 14], [108, -14], [74, 8],
+    [-16, -48], [16, -48], [-18, -72], [18, -72], [0, -102],
+    [-16, 46], [16, 48], [-18, 72], [18, 72], [0, 98]
+  ];
+  const pickDistributedNode = (minDistP = 32, maxDistP = 112, minDistMob = 14) => {
+    const scored = [];
+    for (let i = 0; i < DISTRICT_SPAWN_NODES.length; i++) {
+      if (state.recentSpawnSpots.includes(i)) continue;
+      const [nx, nz] = DISTRICT_SPAWN_NODES[i];
+      const dp = Math.hypot(nx - state.px, nz - state.pz);
+      if (dp < minDistP || dp > maxDistP) continue;
+      let tooCloseMob = false;
+      for (const oe of state.enemies) {
+        if (oe.alive && Math.hypot(nx - oe.x, nz - oe.z) < minDistMob) { tooCloseMob = true; break; }
+      }
+      if (tooCloseMob) continue;
+      if (!isBlocked(nx, nz, getTerrainHeight(nx, nz) + 0.55, 2.2)) scored.push({ idx: i, x: nx, z: nz });
+    }
+    if (!scored.length) return null;
+    const chosen = scored[Math.floor(Math.random() * scored.length)];
+    state.recentSpawnSpots.push(chosen.idx);
+    if (state.recentSpawnSpots.length > 5) state.recentSpawnSpots.shift();
+    // Add slight organic street jitter so spawns never repeat pixel-identically
+    return [chosen.x + (Math.random() - 0.5) * 6, chosen.z + (Math.random() - 0.5) * 6];
+  };
+
+  // Quest 2 Ouroboros Respawner (keeps 7 scattered Ouroboros patrolling across districts!)
   if (state.questStage === 2 && state.nagaShards < 10) {
     const liveOuro = state.enemies.filter((en) => en.alive && en.kind === 'ouroboros').length;
-    if (liveOuro < 5) {
+    if (liveOuro < 7) {
       state.ouroRespawnT += simDt;
-      if (state.ouroRespawnT >= 9.5) {
+      if (state.ouroRespawnT >= 5.8) {
         state.ouroRespawnT = 0;
-        const spots = [[-22, -26], [26, -24], [-54, 12], [54, -10], [-18, 52], [20, 56], [0, -64], [-78, -14], [78, 12]];
-        const valid = spots.filter(([sx, sz]) => {
-          const dP = Math.hypot(sx - state.px, sz - state.pz);
-          return dP >= 26 && !isBlocked(sx, sz, getTerrainHeight(sx, sz) + 0.5, 2.0);
-        });
-        if (valid.length) {
-          const pick = valid[Math.floor(Math.random() * valid.length)];
-          spawnEnemy('ouroboros', pick[0], pick[1]);
+        const spot = pickDistributedNode(30, 105, 14);
+        if (spot) {
+          spawnEnemy('ouroboros', spot[0], spot[1]);
           state.totalEnemies = state.enemies.length;
         }
+      }
+    }
+  }
+
+  // Living City Ambient District Respawner (maintains ~20 scattered patrolling mobs across all districts!)
+  const liveAmbient = state.enemies.filter((en) => en.alive && !en.isBoss && !en.miniBoss).length;
+  if (liveAmbient < 20) {
+    state.ambientRespawnT += simDt;
+    if (state.ambientRespawnT >= 6.5) {
+      state.ambientRespawnT = 0;
+      const spot = pickDistributedNode(34, 112, 15);
+      if (spot) {
+        const pool = ['doomer', 'ouroboros', 'acolyte', 'bear', 'doomer', 'ouroboros'];
+        const kind = pool[Math.floor(Math.random() * pool.length)];
+        spawnEnemy(kind, spot[0], spot[1]);
+        state.totalEnemies = state.enemies.length;
       }
     }
   }
@@ -4217,23 +4362,27 @@ function loop(now) {
   }
   if (Math.abs(camera.fov - prevFov) > 0.04) camera.updateProjectionMatrix();
 
-  // Smooth Circle-vs-AABB Wall-Sliding Player Movement (Zero wall clipping, zero corner snagging!)
+  // Smooth Circle-vs-AABB Wall-Sliding + Uphill Step-Up Lookahead (Zero stair/slope snagging!)
   const nx = state.px + state.vx * dt, nz = state.pz + state.vz * dt;
-  const hitWall = isBlocked(nx, nz, state.py, 0.65);
+  const lookAheadSupY = getWorldGroundHeight(nx, nz, state.py + 0.58);
+  const probeY = state.onGround ? Math.max(state.py, lookAheadSupY) : state.py;
+  const hitWall = isBlocked(nx, nz, probeY, 0.65);
   if (hitWall && tryAutoMantle(nx, nz)) {
     // Vaulted smoothly onto ledge/car
   } else {
-    const [sx, sz] = resolveCircleWallSlide(nx, nz, state.py, 0.65);
-    if (Math.abs(sx - nx) > 0.01) state.vx *= 0.25;
-    if (Math.abs(sz - nz) > 0.01) state.vz *= 0.25;
+    const [sx, sz] = resolveCircleWallSlide(nx, nz, probeY, 0.65);
+    if (Math.abs(sx - nx) > 0.02) state.vx *= 0.35;
+    if (Math.abs(sz - nz) > 0.02) state.vz *= 0.35;
     state.px = sx; state.pz = sz;
   }
 
-  // Vertical Physics + Coyote Time + Double Jump + Slide-Jump Momentum Boost!
-  const supY = getWorldGroundHeight(state.px, state.pz, state.py);
+  // Vertical Physics + Downhill Slope-Sticking + Coyote Time + Double Jump + Slide-Jump Boost!
+  const supY = getWorldGroundHeight(state.px, state.pz, state.py + 0.58);
+  const wasOnGround = state.onGround;
   if (state.onGround) { state.coyoteT = 0.12; state.jumpsLeft = 2; }
   else state.coyoteT = Math.max(0, state.coyoteT - dt);
 
+  let jumpedThisFrame = false;
   if (state.jumpBufT > 0) {
     if (state.coyoteT > 0) {
       // Ground Jump (with HUGE Slide-Jump Boost if jumping out of Snow Slide!)
@@ -4243,21 +4392,42 @@ function loop(now) {
         speedLines.classList.add('is-on'); setTimeout(() => speedLines.classList.remove('is-on'), 160);
       }
       state.vy = 8.8; state.onGround = false; state.coyoteT = 0; state.jumpsLeft = 1; state.jumpBufT = 0;
+      jumpedThisFrame = true;
       window.DoomAudio?.sfxSnowStep();
     } else if (state.jumpsLeft > 0) {
       // Mid-Air Double Jump!
       state.vy = 8.4; state.jumpsLeft -= 1; state.jumpBufT = 0;
+      jumpedThisFrame = true;
       window.DoomAudio?.sfxDoubleJump();
     }
   }
 
   const wasInAir = !state.onGround;
-  state.vy -= 21 * dt;
-  state.py += state.vy * dt;
-  if (state.py <= supY) {
-    state.py = supY; state.vy = 0; state.onGround = true;
-    if (wasInAir) { state.landDip = 0.15; window.DoomAudio?.sfxSnowStep(); }
-  } else state.onGround = false;
+  const prevVy = state.vy;
+  if (wasOnGround && !jumpedThisFrame && state.vy <= 0 && Math.abs(supY - state.py) <= 0.58) {
+    // Seamless uphill & downhill slope/stair sticking (zero micro-hopping or camera slam on slopes!)
+    state.py = supY;
+    state.vy = 0;
+    state.onGround = true;
+  } else {
+    state.vy -= 21 * dt;
+    state.py += state.vy * dt;
+    if (state.py <= supY) {
+      state.py = supY; state.vy = 0; state.onGround = true;
+      if (wasInAir && prevVy < -4.2) {
+        state.landDip = Math.min(0.18, Math.abs(prevVy) * 0.014);
+        window.DoomAudio?.sfxSnowStep();
+      }
+    } else state.onGround = false;
+  }
+
+  // Smooth small stair/curb eye transitions while keeping jumps crisp
+  if (state.onGround) {
+    state.smoothPy += (state.py - state.smoothPy) * Math.min(1, dt * 22);
+    if (Math.abs(state.py - state.smoothPy) > 0.65) state.smoothPy = state.py;
+  } else {
+    state.smoothPy = state.py;
+  }
 
   // Dynamic Open-World District Detection
   const newDist = getDistrictAt(state.px, state.pz);
@@ -4287,7 +4457,7 @@ function loop(now) {
 
   camera.position.set(
     state.px + (Math.random() - 0.5) * state.shake,
-    state.py + targetEye + (moving ? Math.sin(state.bobPhase) * 0.055 : 0) - state.landDip + (Math.random() - 0.5) * state.shake,
+    state.smoothPy + targetEye + (moving ? Math.sin(state.bobPhase) * 0.055 : 0) - state.landDip + (Math.random() - 0.5) * state.shake,
     state.pz
   );
   camera.rotation.set(state.pitch, state.yaw, state.strafeTilt);
@@ -4324,38 +4494,43 @@ function loop(now) {
     }
     if (!e.alive) { poseEnemy3D(e, dt); return; }
 
+    const eRad = Math.max(0.95, e.radius * 0.88);
     if (Math.hypot(e.vx, e.vz) > 0.2) {
-      if (!isBlocked(e.x + e.vx * dt, e.z, e.y, 0.75)) e.x += e.vx * dt;
-      if (!isBlocked(e.x, e.z + e.vz * dt, e.y, 0.75)) e.z += e.vz * dt;
+      const [kx, kz] = resolveCircleWallSlide(e.x + e.vx * dt, e.z + e.vz * dt, e.y + 0.6, eRad);
+      e.x = kx; e.z = kz;
       e.vx *= 0.85; e.vz *= 0.85;
     }
 
     const dx = state.px - e.x, dz = state.pz - e.z, dist = Math.hypot(dx, dz);
 
-    // КЛЫК НАГИ Special Effect: Enemy slowed & spinning helplessly in place!
+    // NAGA FANG Special Effect: Enemy slowed & spinning helplessly in place!
     if (e.spinStunT > 0) {
       e.spinStunT -= dt;
       e.root.rotation.y += dt * 15.0;
-      e.root.position.set(e.x, e.root.position.y, e.z);
+      e.root.position.set(e.x, e.y, e.z);
       poseEnemy3D(e, dt);
       return;
     }
 
-    e.root.rotation.y = Math.atan2(dx, dz) + Math.PI;
-    const sees = dist < 62 && hasLOS(e.x, e.z, state.px, state.pz);
-    if (sees && dist < 44) activeEnemies += 1;
+    // Territory Aggro & Leash: Mobs inhabit/patrol their own district until Wojak approaches or shoots!
+    const sees = dist < 34 && hasLOS(e.x, e.z, state.px, state.pz);
+    if (sees || dist < 16 || e.isBoss || e.kind === 'sisyphus') e.alerted = true;
+    else if (!e.isBoss && !e.miniBoss && dist > 68) e.alerted = false;
+    if (e.alerted && dist < 44) activeEnemies += 1;
+
+    if (e.alerted) e.root.rotation.y = Math.atan2(dx, dz) + Math.PI;
 
     if (e.kind === 'fud_golem' && dist < 18.0) inPanic = true;
 
-    // Liquidator Relentless Backstab Teleport every 3.6s!
-    if (e.kind === 'liquidator' && dist < 44 && dist > 4.2) {
+    // Liquidator Relentless Backstab Teleport every 3.8s (strictly outside walls & only when alerted!)
+    if (e.kind === 'liquidator' && e.alerted && dist < 34 && dist > 4.5) {
       e.teleCD -= dt;
       if (e.teleCD <= 0) {
-        e.teleCD = 3.6;
-        const bx = state.px + Math.sin(state.yaw) * 3.8;
-        const bz = state.pz + Math.cos(state.yaw) * 3.8;
+        e.teleCD = 3.8;
+        const bx = state.px + Math.sin(state.yaw) * 4.2;
+        const bz = state.pz + Math.cos(state.yaw) * 4.2;
         const by = getTerrainHeight(bx, bz);
-        if (!isBlocked(bx, bz, by + 0.5, 0.8)) {
+        if (!isBlocked(bx, bz, by + 0.55, eRad + 0.55)) {
           spawnInkBurst(e.x, e.y + 1.6, e.z, 0x000000, 14, 7);
           e.x = bx; e.z = bz; e.y = getWorldGroundHeight(bx, bz, by + 1.0);
           e.atkCD = Math.min(e.atkCD, 0.35);
@@ -4424,39 +4599,66 @@ function loop(now) {
       e.stateT -= dt; if (e.stateT <= 0) e.aiState = 'CHASE';
     } else if (e.kind === 'sisyphus') {
       e.aiState = 'CHASE';
-      if (dist < 42) e.roamAng = Math.atan2(dz, dx);
-      else if (Math.random() < simDt * 0.35) e.roamAng += (Math.random() - 0.5) * 1.4;
+      if (dist < 46) e.roamAng = Math.atan2(dz, dx);
+      else if (Math.random() < simDt * 0.40) e.roamAng += (Math.random() - 0.5) * 1.4;
       const mx = Math.cos(e.roamAng) * e.speed, mz = Math.sin(e.roamAng) * e.speed;
       const prevX = e.x, prevZ = e.z;
-      steerMoveAroundWalls(e, mx, mz, simDt, 1.45);
-      if (Math.hypot(e.x - prevX, e.z - prevZ) < 0.02) e.roamAng += Math.PI * 0.55;
+      steerMoveAroundWalls(e, mx, mz, simDt, eRad);
+      if (Math.hypot(e.x - prevX, e.z - prevZ) < 0.025) e.roamAng += Math.PI * 0.62;
       e.root.rotation.y = Math.atan2(e.x - prevX || mx, e.z - prevZ || mz) + Math.PI;
-      e.y = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
-      if (dist < 3.2 && e.atkCD <= 0) { hurtPlayer(e.dmg); e.atkCD = 0.88; }
-    } else if (sees || dist < 38) {
+      const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
+      e.y += (targetY - e.y) * Math.min(1, simDt * 16);
+      if (dist < 3.4 && e.atkCD <= 0) { hurtPlayer(e.dmg); e.atkCD = 0.88; }
+    } else if (e.alerted) {
       e.aiState = 'CHASE';
-      const stopD = (e.kind === 'bobo' && e.phase2) ? 2.4 : (e.ranged ? 12.0 : 2.3);
+      const stopD = (e.kind === 'bobo' && e.phase2) ? 2.6 : (e.ranged ? 12.5 : 2.4);
       let moveX = 0, moveZ = 0;
       if (e.chargeT > 0) e.chargeT -= simDt;
       if (dist > stopD || e.chargeT > 0) {
-        const ang = Math.atan2(dz, dx) + (dist > 6 ? e.flank : 0);
+        const ang = Math.atan2(dz, dx) + (dist > 6.5 ? e.flank : 0);
         const spd = e.chargeT > 0 ? 11.2 : ((e.kind === 'bobo' && e.phase2) ? e.speed * 1.2 : e.speed);
         moveX += Math.cos(ang) * spd; moveZ += Math.sin(ang) * spd;
       }
       state.enemies.forEach((o) => {
         if (o === e || !o.alive) return;
         const sx = e.x - o.x, sz = e.z - o.z, sd = Math.hypot(sx, sz);
-        if (sd > 0.01 && sd < 2.8) { moveX += (sx / sd) * 3.8; moveZ += (sz / sd) * 3.8; }
+        const sepR = Math.max(3.2, e.radius + o.radius + 0.9);
+        if (sd > 0.01 && sd < sepR) { moveX += (sx / sd) * 5.2; moveZ += (sz / sd) * 5.2; }
       });
-      steerMoveAroundWalls(e, moveX, moveZ, simDt, Math.max(0.85, e.radius * 0.72));
-      e.y = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
+      steerMoveAroundWalls(e, moveX, moveZ, simDt, eRad);
+      const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
+      e.y += (targetY - e.y) * Math.min(1, simDt * 16);
 
       if (e.atkCD <= 0 && ((e.ranged && sees) || (!e.ranged && dist < 3.8))) {
         e.aiState = 'TELEGRAPH'; e.stateT = e.teleDur;
       }
-    } else e.aiState = 'IDLE';
+    } else {
+      // Organic District Patrol: mobs roam their own street/plaza instead of clumping toward player!
+      if (e.patrolWait > 0) {
+        e.patrolWait -= simDt;
+        e.aiState = 'IDLE';
+      } else {
+        const pdx = (e.patrolX ?? e.homeX) - e.x;
+        const pdz = (e.patrolZ ?? e.homeZ) - e.z;
+        const pdist = Math.hypot(pdx, pdz);
+        if (pdist < 2.2) {
+          const [npX, npZ] = pickPatrolWaypoint(e.homeX ?? e.x, e.homeZ ?? e.z, eRad);
+          e.patrolX = npX; e.patrolZ = npZ;
+          e.patrolWait = 1.0 + Math.random() * 2.2;
+          e.aiState = 'IDLE';
+        } else {
+          e.aiState = 'PATROL';
+          const pSpd = e.speed * 0.44;
+          const prevX = e.x, prevZ = e.z;
+          steerMoveAroundWalls(e, (pdx / pdist) * pSpd, (pdz / pdist) * pSpd, simDt, eRad);
+          e.root.rotation.y = Math.atan2(e.x - prevX || pdx, e.z - prevZ || pdz) + Math.PI;
+          const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
+          e.y += (targetY - e.y) * Math.min(1, simDt * 14);
+        }
+      }
+    }
 
-    e.root.position.set(e.x, e.root.position.y, e.z);
+    e.root.position.set(e.x, e.y, e.z);
     poseEnemy3D(e, dt);
   });
   state.panicAura = inPanic;

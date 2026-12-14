@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;900&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@600;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=23" />
+  <link rel="stylesheet" href="style.css?v=24" />
   <script type="importmap">
     {
       "imports": {
@@ -211,19 +211,28 @@
     <div class="cinema-skip-hint" id="cinemaSkipHint">PRESS <b>[SPACE]</b> TO SKIP</div>
   </div>
 
-  <!-- GREGOR / SISYPHUS STEP-BY-STEP DIALOGUE MODAL (STRICTLY SPACE TO ADVANCE!) -->
+  <!-- GREGOR / SISYPHUS LOVECRAFTIAN COMIC-INK DIALOGUE MODAL (MATCHES ESC MENU, STRICTLY SPACE TO ADVANCE!) -->
   <div id="gregorModal" class="gregor-modal" hidden>
-    <div class="gregor-panel">
-      <div class="gregor-head">
-        <span class="gregor-speaker">GREGOR // THE BED BUG</span>
-        <span class="gregor-stage" id="gregorStageTag">ACT I</span>
-      </div>
-      <h3 class="gregor-title" id="gregorTitle">LEGACY OF MASTER PEPE</h3>
-      <div class="gregor-body" id="gregorBody"></div>
-      <div class="gregor-quest-preview" id="gregorQuestPreview"></div>
-      <div class="gregor-actions">
-        <span class="gregor-step-ind" id="gregorStepInd">1 / 1</span>
-        <button type="button" class="gregor-btn" id="gregorAcceptBtn">[SPACE] CONTINUE</button>
+    <div class="gregor-panel" id="gregorPanel">
+      <canvas id="dialogueInkCanvas" class="dialogue-ink-canvas" aria-hidden="true"></canvas>
+      <div class="gregor-inner">
+        <div class="gregor-head">
+          <div class="gregor-speaker-wrap">
+            <canvas id="dialoguePortraitCanvas" class="dialogue-portrait" width="48" height="48" aria-hidden="true"></canvas>
+            <div class="gregor-speaker-meta">
+              <span class="gregor-speaker">GREGOR // THE BED BUG</span>
+              <span class="gregor-stage" id="gregorStageTag">ACT I</span>
+            </div>
+          </div>
+          <span class="gregor-step-ind" id="gregorStepInd">1 / 1</span>
+        </div>
+        <h3 class="gregor-title" id="gregorTitle">LEGACY OF MASTER PEPE</h3>
+        <div class="gregor-body" id="gregorBody"></div>
+        <div class="gregor-quest-preview" id="gregorQuestPreview"></div>
+        <div class="gregor-actions">
+          <span class="gregor-key-note">ESC LOCKED · PRESS <b>[SPACE]</b></span>
+          <button type="button" class="gregor-btn" id="gregorAcceptBtn">[SPACE] NEXT</button>
+        </div>
       </div>
     </div>
   </div>
@@ -248,7 +257,7 @@
     </div>
   </div>
 
-  <script src="js/audio.js?v=23"></script>
-  <script type="module" src="js/game.js?v=23"></script>
+  <script src="js/audio.js?v=24"></script>
+  <script type="module" src="js/game.js?v=24"></script>
 </body>
 </html>

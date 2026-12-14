@@ -593,7 +593,7 @@ body.theme-alley .hp-bar-fill { background: var(--paper); }
   border-color: rgba(255, 66, 56, 0.65);
 }
 
-/* Gregor the Bed Bug — Hand-Inked Comic Dialogue Modal (Blurred Frozen World Backdrop + Unscaled Reveal!) */
+/* Gregor / Sisyphus / Wojak — 1993 DOS Lovecraftian Horror Comic Ink Dialogue (Matches ESC Menu 1:1!) */
 .gregor-modal {
   position: fixed;
   inset: 0;
@@ -601,11 +601,11 @@ body.theme-alley .hp-bar-fill { background: var(--paper); }
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
-  background: rgba(0, 0, 0, 0.66);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
-  animation: dlgFadeIn 0.18s ease-out;
+  padding: 20px;
+  background: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.56) 0%, rgba(0, 0, 0, 0.88) 100%);
+  backdrop-filter: blur(4px) contrast(1.12);
+  -webkit-backdrop-filter: blur(4px) contrast(1.12);
+  animation: dlgFadeIn 0.2s ease-out;
 }
 @keyframes dlgFadeIn {
   from { opacity: 0; }
@@ -613,52 +613,122 @@ body.theme-alley .hp-bar-fill { background: var(--paper); }
 }
 .gregor-modal[hidden] { display: none; }
 .gregor-panel {
-  width: min(640px, 100%);
-  background: #050505;
-  border: 3px solid var(--paper);
-  box-shadow: 10px 10px 0 #000000, inset 0 0 0 2px #000000, inset 0 0 0 4px rgba(226, 221, 208, 0.25);
-  padding: 26px 28px;
+  position: relative;
+  width: min(740px, 96vw);
+  min-height: min(435px, 84vh);
+  background: transparent;
+  border: none;
+  box-shadow: none;
   color: var(--paper);
-  animation: dlgPanelPop 0.22s cubic-bezier(0.18, 0.89, 0.32, 1.12);
+  animation: dlgPanelPop 0.24s cubic-bezier(0.18, 0.89, 0.32, 1.08);
+  filter: drop-shadow(0 22px 44px rgba(0, 0, 0, 0.96));
 }
 @keyframes dlgPanelPop {
-  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  from { opacity: 0; transform: translateY(10px) scale(0.96); }
   to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.dialogue-ink-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-crisp-edges;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.gregor-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: min(435px, 84vh);
+  padding: 40px 54px 54px;
 }
 .gregor-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1.5px solid rgba(226, 221, 208, 0.32);
-  padding-bottom: 10px;
+  gap: 14px;
+  padding-bottom: 14px;
   margin-bottom: 14px;
-  font-size: 11px;
+}
+.gregor-speaker-wrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.dialogue-portrait {
+  width: 58px;
+  height: 58px;
+  flex-shrink: 0;
+  background: #000000;
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-crisp-edges;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  box-shadow: 4px 4px 0 #000000;
+}
+.gregor-speaker-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.gregor-speaker {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.20em;
+  color: #efebde;
+  text-shadow: 2px 2px 0 #000000;
+}
+.gregor-stage {
+  font-family: var(--font-mono);
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.18em;
+  color: rgba(186, 181, 168, 0.72);
+  text-transform: uppercase;
 }
-.gregor-stage { color: rgba(226, 221, 208, 0.62); }
 .gregor-title {
   font-family: var(--font-display);
-  font-size: 28px;
-  letter-spacing: 0.02em;
-  margin-bottom: 12px;
+  font-size: clamp(22px, 3vw, 29px);
+  letter-spacing: 0.04em;
+  color: #efebde;
+  text-shadow: 3px 3px 0 #000000;
+  margin-bottom: 14px;
 }
 .gregor-body {
-  font-size: 13px;
-  line-height: 1.65;
-  color: rgba(226, 221, 208, 0.88);
+  flex: 1;
+  font-family: var(--font-serif);
+  font-size: clamp(16px, 1.9vw, 19px);
+  line-height: 1.58;
+  color: #ded9cb;
+  text-shadow: 1px 2px 0 #000000;
   margin-bottom: 16px;
 }
 .gregor-body p + p { margin-top: 10px; }
+.gregor-thought {
+  font-style: italic;
+  color: #c8f5d6;
+  border-left: 3px dashed rgba(52, 224, 114, 0.72);
+  padding: 6px 0 6px 14px;
+  background: linear-gradient(90deg, rgba(16, 48, 28, 0.42) 0%, transparent 100%);
+  text-shadow: 0 0 12px rgba(42, 220, 108, 0.35), 1px 2px 0 #000000;
+}
 .gregor-quest-preview {
-  background: #0d0d0c;
-  border-left: 4px solid var(--paper);
-  padding: 10px 14px;
-  font-size: 11.5px;
+  background: rgba(0, 0, 0, 0.58);
+  border-left: 3px solid #ded9cb;
+  padding: 9px 13px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
   line-height: 1.5;
-  color: var(--paper);
+  color: #d6d0c0;
   margin-bottom: 18px;
 }
+.gregor-quest-preview b { color: #f6eed6; }
 /* Cinema Letterbox Overlay for Detailed 3D Cutscenes (SPACE-Only Skip!) */
 .cinema-overlay {
   position: fixed;
@@ -722,24 +792,48 @@ body.theme-alley .hp-bar-fill { background: var(--paper); }
 }
 .cinema-skip-hint b { color: var(--paper); }
 
-.gregor-actions { display: flex; justify-content: space-between; align-items: center; }
+.gregor-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 6px;
+}
 .gregor-step-ind {
-  font-size: 10.5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.2em;
+  color: rgba(222, 217, 203, 0.76);
+  background: #000000;
+  padding: 4px 9px;
+  border: 1px dashed rgba(222, 217, 203, 0.35);
+}
+.gregor-key-note {
+  font-family: var(--font-mono);
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.16em;
-  color: rgba(226, 221, 208, 0.55);
+  color: rgba(186, 181, 168, 0.62);
 }
+.gregor-key-note b { color: #efebde; }
+/* NO rectangular white button! Lives directly inside the canvas liquid-ink stain & pixel skull! */
 .gregor-btn {
-  background: var(--paper);
-  color: #000000;
-  border: 2px solid var(--paper);
-  font-family: var(--font-display);
-  font-size: 14px;
-  letter-spacing: 0.1em;
-  padding: 11px 20px;
+  background: transparent;
+  color: #efebde;
+  border: none;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.20em;
+  padding: 8px 18px 8px 34px;
   cursor: pointer;
+  text-shadow: 2px 2px 0 #000000, 0 0 8px #000000;
+  transition: transform 0.12s ease, color 0.12s ease;
 }
-.gregor-btn:hover { background: #000000; color: var(--paper); }
+.gregor-btn:hover {
+  color: #ffffff;
+  transform: translateX(3px);
+}
 #compassCanvas {
   display: block;
   width: 100%;
