@@ -1071,7 +1071,7 @@ const state = {
   spawnKey: 'avenue',
   district: 'MIDNIGHT FIREWORKS PLAZA',
   px: 0, py: 0, pz: 14, vx: 0, vy: 0, vz: 0, smoothPy: 0,
-  onGround: true, coyoteT: 0, jumpBufT: 0, jumpsLeft: 2,
+  onGround: true, coyoteT: 0, jumpBufT: 0, jumpsLeft: 1,
   sliding: false, slideT: 0, slideDirX: 0, slideDirZ: 0,
   dashCharges: 2, dashRechargeT: 0, dashTime: 0, dashDirX: 0, dashDirZ: 0,
   strafeTilt: 0, landDip: 0, stepDist: 0,
@@ -4766,7 +4766,7 @@ function launchOpenWorld(spawnKey = 'avenue') {
   state.fireCD = 0; state.flashTime = 0; state.recoil = 0; state.meleeT = 0;
   state.dashCharges = 2; state.dashRechargeT = 0; state.dashTime = 0;
   state.sliding = false; state.slideT = 0;
-  state.vx = 0; state.vy = 0; state.vz = 0; state.onGround = true; state.jumpsLeft = 2;
+  state.vx = 0; state.vy = 0; state.vz = 0; state.onGround = true; state.jumpsLeft = 1;
   bossBarWrap.hidden = true;
 
   buildOpenWorldCity();
@@ -5315,9 +5315,9 @@ function loop(now) {
   state.realmMode += (state.realmTarget - state.realmMode) * Math.min(1, dt * 1.6);
   inkPass.uniforms.uRealmMode.value = state.realmMode;
 
-  // Passive Ability: 4chan Heart of Pepe (Out-of-combat HP regeneration scaled to 2x Max HP!)
-  if (state.hp > 0 && state.hp < state.maxHp && (state.time - state.lastHurtT) > 3.8 && state.poisonT <= 0) {
-    state.hp = Math.min(state.maxHp, state.hp + (state.pepeLevel >= 2 ? 6.4 : 3.6) * simDt);
+  // Passive Ability: 4chan Heart of Pepe (Balanced out-of-combat HP regeneration!)
+  if (state.hp > 0 && state.hp < state.maxHp && (state.time - state.lastHurtT) > 5.5 && state.poisonT <= 0) {
+    state.hp = Math.min(state.maxHp, state.hp + (state.pepeLevel >= 2 ? 3.8 : 2.2) * simDt);
   }
   // Ouroboros Venom Poison DoT (Lethal!)
   if (state.poisonT > 0) {
@@ -5334,11 +5334,11 @@ function loop(now) {
     if (interactPrompt) interactPrompt.hidden = !nearG;
   }
 
-  // 2-Charge Air-Dash Recharge (tighter 3.2s cadence — slowed further to 4.8s during Bobo Bear Drain!)
+  // 2-Charge Tactical Dash Recharge (4.6s cadence — slowed during Bobo Bear Drain so dashes must be timed!)
   const boboAlive = state.enemies.some((en) => en.alive && en.kind === 'bobo');
   if (state.dashCharges < 2) {
-    state.dashRechargeT += dt * (boboAlive ? 0.66 : 1.0);
-    if (state.dashRechargeT >= 3.2) { state.dashRechargeT = 0; state.dashCharges += 1; updateHUD(); }
+    state.dashRechargeT += dt * (boboAlive ? 0.72 : 1.0);
+    if (state.dashRechargeT >= 4.6) { state.dashRechargeT = 0; state.dashCharges += 1; updateHUD(); }
   }
 
   if (state.flashTime > 0) {
@@ -5368,24 +5368,24 @@ function loop(now) {
   const prevFov = camera.fov;
   if (state.dashTime > 0) {
     state.dashTime -= dt;
-    state.vx = state.dashDirX * 26; state.vz = state.dashDirZ * 26;
-    camera.fov += (88 - camera.fov) * 0.28;
+    state.vx = state.dashDirX * 18.5; state.vz = state.dashDirZ * 18.5;
+    camera.fov += (84 - camera.fov) * 0.25;
   } else if (state.sliding) {
     state.slideT -= dt;
-    const sSpd = 15.8 * Math.max(0.45, state.slideT / 0.44);
+    const sSpd = 11.2 * Math.max(0.45, state.slideT / 0.44);
     state.vx = state.slideDirX * sSpd; state.vz = state.slideDirZ * sSpd;
-    camera.fov += (84 - camera.fov) * 0.22;
+    camera.fov += (81 - camera.fov) * 0.20;
     if (state.slideT <= 0 || !state.onGround) state.sliding = false;
   } else {
-    camera.fov += (75 - camera.fov) * 0.16;
-    const maxSpd = state.panicAura ? 8.6 : 11.4; // FUD-Golem Panic Aura physically drags your legs down!
+    camera.fov += ((IS_MOBILE ? 80 : 75) - camera.fov) * 0.16;
+    const maxSpd = state.panicAura ? 6.2 : 8.2; // Grounded weighty horror-FPS speed so fast mobs truly pressure you!
     if (state.onGround) {
-      state.vx += (inX * maxSpd - state.vx) * Math.min(1, dt * 14);
-      state.vz += (inZ * maxSpd - state.vz) * Math.min(1, dt * 14);
+      state.vx += (inX * maxSpd - state.vx) * Math.min(1, dt * 12);
+      state.vz += (inZ * maxSpd - state.vz) * Math.min(1, dt * 12);
     } else {
-      state.vx += inX * 22 * dt; state.vz += inZ * 22 * dt;
+      state.vx += inX * 12 * dt; state.vz += inZ * 12 * dt;
       const airSpd = Math.hypot(state.vx, state.vz);
-      if (airSpd > 17.2) { state.vx = (state.vx / airSpd) * 17.2; state.vz = (state.vz / airSpd) * 17.2; }
+      if (airSpd > 11.8) { state.vx = (state.vx / airSpd) * 11.8; state.vz = (state.vz / airSpd) * 11.8; }
     }
   }
   if (Math.abs(camera.fov - prevFov) > 0.04) camera.updateProjectionMatrix();
@@ -5404,30 +5404,22 @@ function loop(now) {
     state.px = sx; state.pz = sz;
   }
 
-  // Vertical Physics + Downhill Slope-Sticking + Coyote Time + Double Jump + Slide-Jump Boost!
+  // Vertical Physics + Downhill Slope-Sticking + Grounded Single Jump (NO Double Jump!)
   const supY = getWorldGroundHeight(state.px, state.pz, state.py + 0.58);
   const wasOnGround = state.onGround;
-  if (state.onGround) { state.coyoteT = 0.12; state.jumpsLeft = 2; }
+  if (state.onGround) { state.coyoteT = 0.10; state.jumpsLeft = 1; }
   else state.coyoteT = Math.max(0, state.coyoteT - dt);
 
   let jumpedThisFrame = false;
-  if (state.jumpBufT > 0) {
-    if (state.coyoteT > 0) {
-      // Ground Jump (with HUGE Slide-Jump Boost if jumping out of Snow Slide!)
-      if (state.sliding) {
-        state.vx = state.slideDirX * 16.8; state.vz = state.slideDirZ * 16.8;
-        state.sliding = false;
-        speedLines.classList.add('is-on'); setTimeout(() => speedLines.classList.remove('is-on'), 160);
-      }
-      state.vy = 8.8; state.onGround = false; state.coyoteT = 0; state.jumpsLeft = 1; state.jumpBufT = 0;
-      jumpedThisFrame = true;
-      window.DoomAudio?.sfxSnowStep();
-    } else if (state.jumpsLeft > 0) {
-      // Mid-Air Double Jump!
-      state.vy = 8.4; state.jumpsLeft -= 1; state.jumpBufT = 0;
-      jumpedThisFrame = true;
-      window.DoomAudio?.sfxDoubleJump();
+  if (state.jumpBufT > 0 && state.coyoteT > 0) {
+    if (state.sliding) {
+      state.vx = state.slideDirX * 11.6; state.vz = state.slideDirZ * 11.6;
+      state.sliding = false;
+      speedLines.classList.add('is-on'); setTimeout(() => speedLines.classList.remove('is-on'), 140);
     }
+    state.vy = 8.4; state.onGround = false; state.coyoteT = 0; state.jumpsLeft = 0; state.jumpBufT = 0;
+    jumpedThisFrame = true;
+    window.DoomAudio?.sfxSnowStep();
   }
 
   const wasInAir = !state.onGround;
@@ -5892,7 +5884,7 @@ function loop(now) {
     sw.rad += sw.speed * dt; sw.mesh.scale.setScalar(sw.rad);
     sw.mesh.material.opacity = Math.max(0, 1 - sw.rad / sw.maxRad);
     if (!sw.hitPlayer && Math.abs(Math.hypot(state.px - sw.x, state.pz - sw.z) - sw.rad) < 1.2 && Math.abs(state.py - sw.y) < 0.85) {
-      sw.hitPlayer = true; hurtPlayer(16); popKillText('DOUBLE-JUMP OVER SHOCKWAVES!');
+      sw.hitPlayer = true; hurtPlayer(24); popKillText('JUMP OVER SHOCKWAVES!');
     }
     if (sw.rad >= sw.maxRad) { levelGroup.remove(sw.mesh); state.shockwaves.splice(i, 1); }
   }
