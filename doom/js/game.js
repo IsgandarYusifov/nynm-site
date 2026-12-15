@@ -172,19 +172,83 @@ const pauseScreen = document.getElementById('pauseScreen');
 const endScreen = document.getElementById('endScreen');
 
 // =========================================================================
-// LOVECRAFTIAN HORROR COMIC INK-BLEED POST-SHADER (1993 DOOM x FORGIVE ME FATHER)
-// Strict Monochrome (Absolute Black, Dirty White, Distressed Grayscale)
-// Organic Sobel Ink-Bleed Outlines, Multi-Layer Cross-Hatching, Corner Ink Pooling,
-// Fractured Bayer Shadow Boundaries, Subtle Paper Grain & Edge Ink Staining.
+// GUSTAVE DORÉ x SIN CITY 3D GRAPHIC NOVEL POST-SHADER (v41)
+// True Depth + View-Space Normal Sobel Edge Detection (zero snow-noise speckles!),
+// Hand-Drawn 3-Channel Tonal Art Map (TAM) Woodcut Cross-Hatching,
+// Depth-Banded Chiaroscuro Gothic Mist & Selective Sin City Color Pop!
 // =========================================================================
+function makeWoodcutHatchAtlas() {
+  const S = 512;
+  const c = document.createElement('canvas'); c.width = S; c.height = S;
+  const g = c.getContext('2d');
+  // Base pure white (1.0 = paper, 0.0 = ink stroke) encoded per channel:
+  // R = fine diagonal Doré strokes | G = dense cross-hatch | B = heavy woodcut shadow grid
+  const drawLayer = (mode) => {
+    const lc = document.createElement('canvas'); lc.width = S; lc.height = S;
+    const lg = lc.getContext('2d');
+    lg.fillStyle = '#ffffff'; lg.fillRect(0, 0, S, S);
+    lg.strokeStyle = '#000000'; lg.lineCap = 'round';
+    const strokeSet = (angle, step, width, wobbleAmp, density) => {
+      lg.save();
+      lg.translate(S / 2, S / 2); lg.rotate(angle); lg.translate(-S / 2, -S / 2);
+      lg.lineWidth = width;
+      for (let y = -S; y <= S * 2; y += step) {
+        lg.beginPath();
+        let started = false;
+        for (let x = -S; x <= S * 2; x += 24) {
+          const jitter = Math.sin(x * 0.045 + y * 0.13) * wobbleAmp;
+          const skip = Math.sin(x * 0.09 + y * 0.37) > density;
+          if (skip) { started = false; continue; }
+          if (!started) { lg.moveTo(x, y + jitter); started = true; }
+          else lg.lineTo(x, y + jitter);
+        }
+        lg.stroke();
+      }
+      lg.restore();
+    };
+    if (mode === 0) {
+      strokeSet(Math.PI * 0.24, 11, 1.55, 1.4, 0.88);
+    } else if (mode === 1) {
+      strokeSet(Math.PI * 0.24, 9.5, 1.65, 1.5, 0.94);
+      strokeSet(-Math.PI * 0.24, 10.5, 1.50, 1.4, 0.86);
+    } else {
+      strokeSet(Math.PI * 0.24, 8.0, 1.85, 1.6, 0.98);
+      strokeSet(-Math.PI * 0.24, 8.5, 1.75, 1.5, 0.96);
+      strokeSet(0.04, 9.0, 1.60, 1.3, 0.85);
+    }
+    return lg.getImageData(0, 0, S, S).data;
+  };
+  const dR = drawLayer(0), dG = drawLayer(1), dB = drawLayer(2);
+  const out = g.createImageData(S, S);
+  for (let i = 0; i < out.data.length; i += 4) {
+    out.data[i]     = dR[i];
+    out.data[i + 1] = dG[i];
+    out.data[i + 2] = dB[i];
+    out.data[i + 3] = 255;
+  }
+  g.putImageData(out, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  return tex;
+}
+const WOODCUT_HATCH_TEX = makeWoodcutHatchAtlas();
+
 const LovecraftComicInkShader = {
   uniforms: {
     tDiffuse: { value: null },
+    tNormal: { value: null },
+    tDepth: { value: null },
+    tHatch: { value: WOODCUT_HATCH_TEX },
     uRes: { value: new THREE.Vector2(1440, 900) },
+    uCamNear: { value: 0.06 },
+    uCamFar: { value: 480.0 },
     uTime: { value: 0.0 },
-    uRealmMode: { value: 0.0 }, // 0 = monochrome ink, +1 = Bobo Blood Red, -1 = Pepe Emerald, -2 = True Ending Daylight Dawn!
-    uChroma: { value: 0.0 },    // Chromatic aberration RGB split for Heart-Split & heavy hits
-    uShock: { value: 0.0 }      // Radial shockwave distortion for Awakening & eruptions
+    uRealmMode: { value: 0.0 }, // 0 = Doré ink monochrome, +1 = Bobo Blood Red, -1 = Pepe Emerald, -2 = Dawn!
+    uChroma: { value: 0.0 },
+    uShock: { value: 0.0 }
   },
   vertexShader: `
     varying vec2 vUv;
@@ -193,7 +257,12 @@ const LovecraftComicInkShader = {
   fragmentShader: `
     precision highp float;
     uniform sampler2D tDiffuse;
+    uniform sampler2D tNormal;
+    uniform sampler2D tDepth;
+    uniform sampler2D tHatch;
     uniform vec2 uRes;
+    uniform float uCamNear;
+    uniform float uCamFar;
     uniform float uTime;
     uniform float uRealmMode;
     uniform float uChroma;
@@ -202,6 +271,11 @@ const LovecraftComicInkShader = {
 
     float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
     vec3 toSRGB(vec3 c) { return pow(max(c, 0.0), vec3(1.0 / 2.2)); }
+
+    float linDepth(float zBuf) {
+      float zNdc = zBuf * 2.0 - 1.0;
+      return (2.0 * uCamNear * uCamFar) / max(0.0001, (uCamFar + uCamNear - zNdc * (uCamFar - uCamNear)));
+    }
 
     float hash21(vec2 p) {
       p = fract(p * vec2(123.34, 456.21));
@@ -220,12 +294,10 @@ const LovecraftComicInkShader = {
       );
     }
 
-    // Optimized 2-octave paper/ink noise (~2.5x faster than 3-octave fbm, same organic tooth!)
     float fbm2(vec2 p) {
       return vnoise(p) * 0.65 + vnoise(p * 2.13 + vec2(17.1, 9.7)) * 0.35;
     }
 
-    // Fast analytical 4x4 1993 DOS Ordered Bayer Dithering (zero branching!)
     float bayer4(vec2 px) {
       vec2 p = mod(floor(px), 4.0);
       vec2 b = floor(p * 0.5);
@@ -234,23 +306,23 @@ const LovecraftComicInkShader = {
     }
 
     void main() {
-      float boilT = floor(uTime * 7.5);
+      float boilT = floor(uTime * 7.0);
       vec2 px = vUv * uRes;
       vec2 tx = 1.0 / uRes;
 
-      // Rare, restrained analog print slip (~120ms every 14.5s)
-      float cycle = mod(uTime, 14.5);
-      float rareDisturb = step(14.38, cycle) * step(0.45, vnoise(vec2(px.y * 0.035, boilT)));
-      float slipX = rareDisturb * (vnoise(vec2(px.y * 0.06, boilT)) - 0.5) * tx.x * 3.4;
+      // Rare analog comic-print slip (~110ms every 15s)
+      float cycle = mod(uTime, 15.0);
+      float rareDisturb = step(14.89, cycle) * step(0.45, vnoise(vec2(px.y * 0.035, boilT)));
+      float slipX = rareDisturb * (vnoise(vec2(px.y * 0.06, boilT)) - 0.5) * tx.x * 3.0;
 
       vec2 uv = clamp(vUv + vec2(slipX, 0.0), 0.0, 1.0);
-      // Radial shockwave screen distortion during Awakening & boss eruptions
       if (uShock > 0.002) {
         vec2 sc = uv - 0.5;
         float sd = length(sc);
         float wave = sin(sd * 26.0 - uTime * 16.0) * exp(-sd * 3.0) * uShock * 0.032;
         uv = clamp(uv + normalize(sc + vec2(0.0001)) * wave, 0.0, 1.0);
       }
+
       vec3 raw = toSRGB(texture2D(tDiffuse, uv).rgb);
       if (uChroma > 0.002) {
         vec2 caOff = (uv - 0.5) * uChroma * 0.035 + vec2(uChroma * 0.008, 0.0);
@@ -260,72 +332,91 @@ const LovecraftComicInkShader = {
       }
       float y = luma(raw);
 
-      // Fast 5-tap cross edge detection (nearly 2x fewer texture fetches than 9-tap Sobel!)
-      float liveBreath = 0.5 + 0.5 * sin(uTime * 0.35 + vUv.x * 3.1 - vUv.y * 2.7);
-      float spread = 1.05 + 0.65 * vnoise(px * 0.062);
-      vec2 ox = vec2(tx.x * spread, 0.0);
-      vec2 oy = vec2(0.0, tx.y * spread);
-      float t = luma(toSRGB(texture2D(tDiffuse, uv + oy).rgb));
-      float b = luma(toSRGB(texture2D(tDiffuse, uv - oy).rgb));
-      float l = luma(toSRGB(texture2D(tDiffuse, uv - ox).rgb));
-      float r = luma(toSRGB(texture2D(tDiffuse, uv + ox).rgb));
-      float grad = length(vec2(r - l, t - b)) * 2.15;
+      // 1. TRUE DEPTH + VIEW-SPACE NORMAL SOBEL OUTLINE DETECTION (ZERO SNOW SPECKLES!)
+      float rawD = texture2D(tDepth, uv).r;
+      float dC = linDepth(rawD);
+      float isSky = step(0.9993, rawD);
+      float paperNoise = fbm2(px * 0.024 + vec2(4.1, 8.3));
 
-      // Corners & dark crevices accumulate living black ink organically without crushing midtones!
-      float avgAround = (t + b + l + r) * 0.25;
-      float cornerDark = 1.0 - smoothstep(0.08, 0.44, avgAround);
-      float edgeThresh = mix(0.22, 0.11 - liveBreath * 0.014, cornerDark);
-      float inkEdge = smoothstep(edgeThresh, edgeThresh + 0.22, grad);
+      // Variable dip-pen line thickness: bold up close (1.45px), delicate fine ink at distance (0.85px)
+      float distW = mix(1.48, 0.82, smoothstep(6.0, 85.0, dC));
+      vec2 penWobble = (vec2(paperNoise, vnoise(px * 0.045 + vec2(9.2, 3.1))) - 0.5) * tx * 0.65;
+      vec2 eUv = clamp(uv + penWobble, 0.0, 1.0);
+      vec2 ox = vec2(tx.x * distW, 0.0);
+      vec2 oy = vec2(0.0, tx.y * distW);
 
-      // READABLE DARK CHIAROSCURO: Recover dark midtones while preserving true pitch-black shadows!
-      float paperNoise = fbm2(px * 0.028 + vec2(4.1, 8.3));
-      float fineGrain  = hash21(floor(px * 0.5) + boilT * 1.7) - 0.5;
-      float bayer      = bayer4(px * 0.5) - 0.5;
+      float dL = linDepth(texture2D(tDepth, eUv - ox).r);
+      float dR = linDepth(texture2D(tDepth, eUv + ox).r);
+      float dT = linDepth(texture2D(tDepth, eUv + oy).r);
+      float dB = linDepth(texture2D(tDepth, eUv - oy).r);
+      // Relative depth jump detects crisp 3D silhouettes (enemies, rooftops, pillars, weapons!)
+      float dGrad = (abs(dR - dL) + abs(dT - dB)) / max(1.2, dC * 0.24);
+      float depthEdge = smoothstep(0.32, 0.82, dGrad);
 
-      float distressedY = clamp(y * 1.18 + 0.035 + (paperNoise - 0.5) * 0.11 + bayer * 0.048, 0.0, 1.0);
-      float tone = pow(smoothstep(0.02, 0.94, distressedY), 0.92);
+      vec3 nL = texture2D(tNormal, eUv - ox).rgb * 2.0 - 1.0;
+      vec3 nR = texture2D(tNormal, eUv + ox).rgb * 2.0 - 1.0;
+      vec3 nT = texture2D(tNormal, eUv + oy).rgb * 2.0 - 1.0;
+      vec3 nB = texture2D(tNormal, eUv - oy).rgb * 2.0 - 1.0;
+      float nGrad = length(nR - nL) + length(nT - nB);
+      // Normal creases catch architectural ledges, doorways, stairs & sculpted body joints!
+      float normalEdge = smoothstep(0.58, 1.18, nGrad) * (1.0 - smoothstep(55.0, 130.0, dC));
 
-      // Subtle Vintage Underground Comic Halftone Dot Screen in mid-light dirty paper!
-      vec2 htCell = fract(px * 0.26) - 0.5;
-      float htDot = 1.0 - smoothstep(0.18, 0.34, length(htCell));
-      float htMask = smoothstep(0.32, 0.54, tone) * (1.0 - smoothstep(0.66, 0.90, tone));
+      // Subtle print-line reinforcement ONLY on ultra-high-contrast painted facades/signs (never dirty snow)
+      float yT = luma(toSRGB(texture2D(tDiffuse, uv + oy).rgb));
+      float yB = luma(toSRGB(texture2D(tDiffuse, uv - oy).rgb));
+      float yL = luma(toSRGB(texture2D(tDiffuse, uv - ox).rgb));
+      float yR = luma(toSRGB(texture2D(tDiffuse, uv + ox).rgb));
+      float lumaEdge = smoothstep(0.42, 0.72, length(vec2(yR - yL, yT - yB))) * 0.42;
 
-      // Crisp Hand-Drawn Cross-Hatching & Scratchboard Shading (balanced so dark surfaces stay readable!)
-      float wobble = (paperNoise - 0.5) * 4.4;
-      float d1 = sin((px.x + px.y + wobble * 5.8) * 0.78);
-      float d2 = sin((px.x - px.y - wobble * 5.2) * 0.78);
-      float h3 = sin((px.y * 1.15 + wobble * 3.4) * 0.92);
+      float inkEdge = max(max(depthEdge, normalEdge * 0.88), lumaEdge) * (1.0 - isSky * 0.92);
 
-      float hatch1 = step(0.46, d1) * (1.0 - smoothstep(0.34, 0.66, tone));
-      float hatch2 = step(0.34, d2) * (1.0 - smoothstep(0.16, 0.40, tone));
-      float hatch3 = step(0.16, h3) * (1.0 - smoothstep(0.06, 0.20, tone));
-      float blackPool = 1.0 - smoothstep(0.02, 0.095, tone + (paperNoise - 0.5) * 0.09);
+      // 2. GUSTAVE DORÉ WOODCUT TONAL ART MAP (TAM) ENGRAVING SHADING
+      float fineGrain = hash21(floor(px * 0.5) + boilT * 1.4) - 0.5;
+      float bayer = bayer4(px * 0.5) - 0.5;
+
+      // Keep the hand-engraved Doré Sky Dome razor-sharp & crisp; apply TAM woodcut shading to 3D world!
+      float distressedY = clamp(y * 1.16 + 0.03 + (paperNoise - 0.5) * 0.065 + bayer * 0.028, 0.0, 1.0);
+      float tone = pow(smoothstep(0.015, 0.95, distressedY), 0.90);
+
+      // Sample 3-channel hand-drawn woodcut hatching atlas (depth-stabilized density!)
+      float hatchScale = mix(0.0029, 0.0038, smoothstep(8.0, 90.0, dC));
+      vec2 hatchUv = px * hatchScale + (paperNoise - 0.5) * 0.022;
+      vec3 tam = texture2D(tHatch, hatchUv).rgb; // 1.0 = paper, 0.0 = black pen stroke
+
+      float worldMask = 1.0 - isSky;
+      float w1 = (1.0 - smoothstep(0.38, 0.72, tone)) * worldMask;
+      float w2 = (1.0 - smoothstep(0.18, 0.44, tone)) * worldMask;
+      float w3 = (1.0 - smoothstep(0.06, 0.22, tone)) * worldMask;
+      float blackPool = (1.0 - smoothstep(0.015, 0.085, tone + (paperNoise - 0.5) * 0.06)) * worldMask;
 
       float finalVal = tone;
-      finalVal -= htDot * htMask * 0.065;
-      finalVal -= hatch1 * 0.14;
-      finalVal -= hatch2 * 0.20;
-      finalVal -= hatch3 * 0.18;
+      finalVal = mix(finalVal, finalVal * mix(1.0, tam.r, 0.52), w1);
+      finalVal = mix(finalVal, finalVal * mix(1.0, tam.g, 0.68), w2);
+      finalVal = mix(finalVal, finalVal * mix(1.0, tam.b, 0.80), w3);
       finalVal = mix(finalVal, 0.0, clamp(blackPool * 0.88, 0.0, 1.0));
 
-      // Apply ragged pitch-black living ink-bleed edges!
-      finalVal = mix(finalVal, 0.0, clamp(inkEdge * (0.76 + cornerDark * 0.22), 0.0, 1.0));
+      // 3. DEPTH-BANDED CHIAROSCURO GOTHIC MIST (Separates foreground / midground / distant towers!)
+      float midMist = smoothstep(38.0, 135.0, dC) * worldMask;
+      finalVal = mix(finalVal, mix(0.14, 0.34, finalVal), midMist * 0.42);
 
-      // Subtle distressed paper grain + rare vertical vintage comic plate scratch
-      float vScratchLine = step(0.9968, hash21(vec2(floor(px.x * 0.5), boilT * 0.25)));
-      finalVal = clamp(finalVal + fineGrain * (0.048 + rareDisturb * 0.035) - vScratchLine * 0.18, 0.0, 1.0);
+      // Apply razor-sharp Sobel ink outlines
+      finalVal = mix(finalVal, 0.0, clamp(inkEdge * 0.92, 0.0, 1.0));
 
-      // Restrained creeping black ink staining strictly along outer screen edges & corners!
+      // Subtle vintage paper grain (clean & crisp, never muddy!)
+      finalVal = clamp(finalVal + fineGrain * (0.032 + rareDisturb * 0.03), 0.0, 1.0);
+
+      // Subtle living ink frame along outer comic-panel edges
+      float liveBreath = 0.5 + 0.5 * sin(uTime * 0.35 + vUv.x * 3.1 - vUv.y * 2.7);
       vec2 edgeD = min(vUv, 1.0 - vUv) * vec2(uRes.x / max(1.0, uRes.y), 1.0);
       float minEdge = min(edgeD.x, edgeD.y);
       float edgeInkNoise = fbm2(vUv * vec2(10.0, 6.5) + vec2(2.4 + uTime * 0.015, 6.1));
-      float borderInk = 1.0 - smoothstep(0.006, 0.042 + edgeInkNoise * (0.052 + liveBreath * 0.012), minEdge);
+      float borderInk = 1.0 - smoothstep(0.005, 0.032 + edgeInkNoise * (0.042 + liveBreath * 0.010), minEdge);
       vec2 vc = vUv - 0.5;
-      float cornerBleed = smoothstep(0.54, 0.84, length(vc) + (edgeInkNoise - 0.5) * 0.18);
-      finalVal *= (1.0 - clamp(borderInk * 0.90 + cornerBleed * 0.46, 0.0, 0.96));
+      float cornerBleed = smoothstep(0.58, 0.88, length(vc) + (edgeInkNoise - 0.5) * 0.14);
+      finalVal *= (1.0 - clamp(borderInk * 0.88 + cornerBleed * 0.38, 0.0, 0.94));
 
-      // Strict Warm Dirty-Paper Monochrome Palette — plus Sin-City accent pop for Emerald Green Candles/Pepe & Bobo Crimson Red Candles!
-      vec3 monoCol = mix(vec3(0.0), vec3(0.915, 0.895, 0.845), finalVal);
+      // 4. WARM VINTAGE DORÉ PARCHMENT PALETTE + SIN CITY SELECTIVE COLOR ACCENTS!
+      vec3 monoCol = mix(vec3(0.01, 0.01, 0.012), vec3(0.935, 0.912, 0.860), finalVal);
       vec3 redCol  = mix(vec3(0.03, 0.0, 0.0), vec3(0.96, 0.22, 0.18), pow(finalVal, 0.85));
       vec3 grnCol  = mix(vec3(0.0, 0.03, 0.01), vec3(0.32, 0.92, 0.52), pow(finalVal, 0.88));
       vec3 dawnCol = mix(vec3(0.16, 0.18, 0.14), vec3(1.0, 0.96, 0.82), pow(clamp(finalVal * 1.15 + 0.08, 0.0, 1.0), 0.78));
@@ -337,12 +428,14 @@ const LovecraftComicInkShader = {
         outCol.r = min(1.0, outCol.r + uChroma * 0.26 * (raw.r - y + 0.35));
         outCol.g = min(1.0, outCol.g + uChroma * 0.18 * (raw.g - y + 0.25));
       }
-      float greenPop = smoothstep(0.14, 0.36, raw.g - max(raw.r, raw.b));
-      float redPop   = smoothstep(0.18, 0.42, raw.r - max(raw.g, raw.b));
-      float goldPop  = smoothstep(0.24, 0.48, min(raw.r, raw.g) - raw.b);
-      outCol = mix(outCol, vec3(0.16, 0.95, 0.46) * max(0.35, finalVal), greenPop * 0.90);
-      outCol = mix(outCol, vec3(0.96, 0.20, 0.18) * max(0.35, finalVal), redPop * 0.88);
-      outCol = mix(outCol, vec3(0.98, 0.80, 0.24) * max(0.45, finalVal), goldPop * 0.92);
+
+      // Vivid Sin City Selective Color Pop (Bobo/Dark Wojak Crimson, Pepe/Naga Emerald, 2027/Sisyphus Gold!)
+      float greenPop = smoothstep(0.12, 0.32, raw.g - max(raw.r, raw.b));
+      float redPop   = smoothstep(0.14, 0.36, raw.r - max(raw.g, raw.b));
+      float goldPop  = smoothstep(0.20, 0.44, min(raw.r, raw.g) - raw.b);
+      outCol = mix(outCol, vec3(0.14, 0.98, 0.46) * max(0.42, finalVal), greenPop * 0.94);
+      outCol = mix(outCol, vec3(0.99, 0.18, 0.16) * max(0.42, finalVal), redPop * 0.94);
+      outCol = mix(outCol, vec3(1.00, 0.82, 0.24) * max(0.48, finalVal), goldPop * 0.94);
       gl_FragColor = vec4(outCol, 1.0);
     }
   `
@@ -370,7 +463,54 @@ const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 const inkPass = new ShaderPass(LovecraftComicInkShader);
 inkPass.uniforms.uRes.value.set(viewport.clientWidth, viewport.clientHeight);
+inkPass.uniforms.uCamNear.value = camera.near;
+inkPass.uniforms.uCamFar.value = camera.far;
 composer.addPass(inkPass);
+
+// Dedicated Depth + View-Space Normal G-Buffer for razor-sharp Sobel 3D comic ink outlines!
+const gbufScale = IS_MOBILE ? 0.65 : 1.0;
+const normalDepthRT = new THREE.WebGLRenderTarget(
+  Math.max(2, Math.floor(viewport.clientWidth * gbufScale)),
+  Math.max(2, Math.floor(viewport.clientHeight * gbufScale)),
+  { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, format: THREE.RGBAFormat }
+);
+normalDepthRT.depthTexture = new THREE.DepthTexture();
+normalDepthRT.depthTexture.type = THREE.UnsignedIntType;
+const normalOverrideMat = new THREE.MeshNormalMaterial({ side: THREE.FrontSide });
+inkPass.uniforms.tNormal.value = normalDepthRT.texture;
+inkPass.uniforms.tDepth.value = normalDepthRT.depthTexture;
+
+function renderComicFrame() {
+  // Hide non-solid overlays (skyDome, dust, snow, lamp cones, muzzle) during G-Buffer pass so ONLY real 3D geometry gets crisp Sobel outlines!
+  const skyVis = state.skyDome ? state.skyDome.visible : false;
+  const dustVis = worldDust.visible;
+  const snowVis = state.snow ? state.snow.visible : false;
+  const muzVis = muzzleGroup.visible;
+  if (state.skyDome) state.skyDome.visible = false;
+  worldDust.visible = false;
+  if (state.snow) state.snow.visible = false;
+  muzzleGroup.visible = false;
+  if (state.volCones) for (let i = 0; i < state.volCones.length; i++) state.volCones[i].visible = false;
+
+  const prevOv = scene.overrideMaterial;
+  const prevBg = scene.background;
+  scene.overrideMaterial = normalOverrideMat;
+  scene.background = null;
+  renderer.setRenderTarget(normalDepthRT);
+  renderer.clear();
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  scene.overrideMaterial = prevOv;
+  scene.background = prevBg;
+
+  if (state.skyDome) state.skyDome.visible = skyVis;
+  worldDust.visible = dustVis;
+  if (state.snow) state.snow.visible = snowVis;
+  muzzleGroup.visible = muzVis;
+  if (state.volCones) for (let i = 0; i < state.volCones.length; i++) state.volCones[i].visible = true;
+
+  composer.render();
+}
 
 const weaponRig = new THREE.Group();
 weaponRig.position.set(0.20, -0.31, -0.48);
@@ -561,6 +701,7 @@ function handleViewportResize() {
   const h = Math.max(1, viewport.clientHeight || window.innerHeight);
   camera.aspect = w / h; camera.updateProjectionMatrix();
   renderer.setSize(w, h); composer.setSize(w, h);
+  normalDepthRT.setSize(Math.max(2, Math.floor(w * gbufScale)), Math.max(2, Math.floor(h * gbufScale)));
   inkPass.uniforms.uRes.value.set(w, h);
 }
 window.addEventListener('resize', handleViewportResize);
@@ -623,7 +764,7 @@ function makeOutlineMat(thickness = 0.024) {
   return m;
 }
 
-function applySpiderVerseToonAndOutline(root, outlineThick = 0.024, castsShadow = true) {
+function applySpiderVerseToonAndOutline(root, outlineThick = 0.024, castsShadow = true, rimBoost = false) {
   const outlineMat = outlineThick > 0 ? makeOutlineMat(outlineThick) : null;
   const toAdd = [];
   root.traverse((o) => {
@@ -631,20 +772,41 @@ function applySpiderVerseToonAndOutline(root, outlineThick = 0.024, castsShadow 
     o.castShadow = castsShadow; o.receiveShadow = true;
     const old = o.material;
     if (old && old.isMeshStandardMaterial) {
-      const isEmissive = old.emissiveIntensity > 0.5 && (old.emissive.r + old.emissive.g + old.emissive.b) > 0.1;
-      if (isEmissive) {
-        // Stark chalky horror-comic glowing white instead of colorful neon!
-        o.material = new THREE.MeshBasicMaterial({ color: 0xebe6d8 });
+      const isEmissive = old.emissiveIntensity > 0.45 && (old.emissive.r + old.emissive.g + old.emissive.b) > 0.1;
+      const nm = o.name || '';
+      const isAccentPart = /Eyes|PanicCore|VenomVein|HeartEmblem|BoulderGlow|HeadGlow|StaffCandle|ScytheBlade/i.test(nm);
+      if (isEmissive || isAccentPart) {
+        // Sin City Selective Color Accent Preservation: Crimson (Bobo/Golem/Liquidator), Emerald (Pepe/Naga), Gold (Sisyphus/2027)!
+        const ec = isEmissive ? old.emissive : (old.color || new THREE.Color(0xebe6d8));
+        let colHex = 0xf4efe2;
+        if (/VenomVein|HeartEmblem/i.test(nm) || (ec.g > ec.r + 0.12 && ec.g > ec.b + 0.08)) colHex = 0x26f568;
+        else if (/PanicCore|HeadEyes|HeadGlow|ScytheBlade|StaffCandle/i.test(nm) || (ec.r > ec.g + 0.15 && ec.r > ec.b + 0.12)) colHex = 0xff2620;
+        else if (/BoulderGlow/i.test(nm) || (ec.r > 0.55 && ec.g > 0.42 && ec.b < 0.32)) colHex = 0xf8ca36;
+        o.material = new THREE.MeshBasicMaterial({ color: colHex });
       } else {
-        // Convert to strict distressed monochrome matte ink with scratchboard surface grain!
+        // Strict distressed Gustave Doré monochrome matte ink with scratchboard surface grain!
         const c = old.color ? old.color.clone() : new THREE.Color(0xc8c4b8);
-        const lum = Math.min(1, Math.max(0.06, c.r * 0.30 + c.g * 0.59 + c.b * 0.11));
-        const mono = new THREE.Color(lum, lum * 0.99, lum * 0.96);
-        o.material = new THREE.MeshToonMaterial({
+        const lum = Math.min(1, Math.max(0.08, c.r * 0.30 + c.g * 0.59 + c.b * 0.11));
+        const mono = new THREE.Color(lum, lum * 0.985, lum * 0.95);
+        const tMat = new THREE.MeshToonMaterial({
           color: mono,
           map: old.map || DISTRESSED_INK_MAP,
           gradientMap: TOON_GRADIENT
         });
+        if (rimBoost) {
+          // MadWorld / Sin City White Comic Fresnel Rim-Light: makes characters POP against pitch-black alleys!
+          tMat.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <dithering_fragment>',
+              `float nDotV = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0);
+               float comicRim = smoothstep(0.46, 0.78, pow(1.0 - nDotV, 2.35));
+               gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.95, 0.93, 0.87), comicRim * 0.68);
+               #include <dithering_fragment>`
+            );
+          };
+          tMat.customProgramCacheKey = () => 'nynm_madworld_rim_v41';
+        }
+        o.material = tMat;
       }
     }
     if (outlineMat && o.geometry) {
@@ -1013,10 +1175,11 @@ function makeStorefrontTex(title, sub = 'OPEN 24H', accent = '#e4dfd0') {
 }
 
 const TEX = {
-  alleyWall: loadTex('ink/tex_ink_alley_wall.jpg?v=6', 4, 1.35),
-  snowGround: loadTex('ink/tex_ink_snow_ground.png?v=6', 22, 22),
-  skyLight: makeInkSkyscraperTex(false),
-  skyDark: makeInkSkyscraperTex(true),
+  alleyWall: loadTex('ink/tex_dore_facade_dark.jpg?v=41', 2, 1.25),
+  snowGround: loadTex('ink/tex_dore_cobble_snow.jpg?v=41', 28, 28),
+  skyLight: loadTex('ink/tex_dore_facade_lit.jpg?v=41', 1, 1.5),
+  skyDark: loadTex('ink/tex_dore_facade_dark.jpg?v=41', 1, 1.5),
+  skyDome: loadTex('ink/tex_dore_sky_night.jpg?v=41', 2, 1),
   plates: makeMonsterPlates(),
   inkDecal: makeInkSplatterDecalTex('#000000'),
   redDecal: makeInkSplatterDecalTex('#080808'),
@@ -1239,10 +1402,10 @@ function articulateHumanoidRig(root, key) {
   articulateLimbPivot(armR, 'ForearmR', true, key);
 }
 
-function cloneStylized3D(key, outlineThick = 0.022, castsShadow = true) {
+function cloneStylized3D(key, outlineThick = 0.022, castsShadow = true, rimBoost = false) {
   const root = MODELS[key].clone(true);
   root.traverse((o) => { if (o.isMesh && o.material) o.material = o.material.clone(); });
-  applySpiderVerseToonAndOutline(root, outlineThick, castsShadow);
+  applySpiderVerseToonAndOutline(root, outlineThick, castsShadow, rimBoost);
   return root;
 }
 
@@ -1324,7 +1487,7 @@ const state = {
   revFireT: 0, revBaseCyl: 0, revCasingsDumped: false,
   nagaComboIdx: 0, nagaComboResetT: 0,
   lookDeltaX: 0, lookDeltaY: 0, moveBlend: 0, wpnEquipT: 0, nagaSwingDir: 1, nagaSlashT: 0,
-  muzzleSmokes: [], bulletHoles: [], slashSmears: [],
+  muzzleSmokes: [], bulletHoles: [], slashSmears: [], volCones: [], skyDome: null,
   hitstop: 0, shake: 0, bossAwake: false, portalUnlocked: false,
   colliders: [], losColliders: [], colliderGrid: new Map(), ramps: [], anchors: [], enemies: [], pickups: [],
   projectiles: [], shockwaves: [], particles: [], shells: [], decals: [],
@@ -1350,16 +1513,18 @@ function buildOpenWorldCity() {
   state.steamPuffs = []; state.embers = []; state.watchers = [];
   state.boulders = []; state.enemyBoulders = []; state.meteors = [];
   state.greenCandles = []; state.redCandles = []; state.trails = [];
-  state.lightningArcs = []; state.pixelHearts = []; state.muzzleSmokes = []; state.bulletHoles = []; state.slashSmears = [];
-  state.gregorNpc = null; state.gateMarker = null; state.cutscene = null;
+  state.lightningArcs = []; state.pixelHearts = []; state.muzzleSmokes = []; state.bulletHoles = []; state.slashSmears = []; state.volCones = [];
+  state.gregorNpc = null; state.gateMarker = null; state.cutscene = null; state.skyDome = null;
   state.bossAwake = false; state.portalUnlocked = false; state.anchorsBroken = 0;
 
-  // 360° Vast Ink Void Sky Dome (scaled for 280×280m sculpted valley!)
+  // 360° Museum-Grade Gustave Doré Woodcut Engraving Moonlit Sky Dome!
   const skyDome = new THREE.Mesh(
     new THREE.SphereGeometry(410, 32, 20),
-    new THREE.MeshBasicMaterial({ map: makeInkNightSkyTex(), side: THREE.BackSide, fog: false })
+    new THREE.MeshBasicMaterial({ map: TEX.skyDome, side: THREE.BackSide, fog: false })
   );
+  skyDome.rotation.y = Math.PI * 0.5;
   levelGroup.add(skyDome);
+  state.skyDome = skyDome;
 
   const inkIronMat = new THREE.MeshToonMaterial({ color: 0x161614, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
   const inkLightMat = new THREE.MeshToonMaterial({ color: 0xded9cb, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
@@ -1443,6 +1608,7 @@ function buildOpenWorldCity() {
     cone.position.set(x + fx, y + 3.0, z + fz);
     cone.updateMatrix(); cone.matrixAutoUpdate = false;
     levelGroup.add(cone);
+    state.volCones.push(cone);
   };
 
   // ---- LIVING-CITY ARCHITECTURAL & ATMOSPHERIC HELPERS ----
@@ -2194,7 +2360,7 @@ function buildOpenWorldCity() {
   // GREGOR THE BED BUG (ЖУК НА КРОВАТИ — Story NPC in Central Plaza Basin!)
   // =========================================================================
   const gregY = getTerrainHeight(-7.5, 6.2);
-  const gregorGrp = cloneStylized3D('npc_gregor', 0.024);
+  const gregorGrp = cloneStylized3D('npc_gregor', 0.024, true, true);
   gregorGrp.position.set(-7.5, gregY, 6.2);
   gregorGrp.rotation.y = 0.55;
   levelGroup.add(gregorGrp);
@@ -2602,7 +2768,7 @@ function spawnEnemy(kind, x, z, isBoss = false) {
   const root = new THREE.Group();
   const mesh = (d.key === 'proc_dark_wojak')
     ? createWojakHumanoidRig(true)
-    : cloneStylized3D(d.key, isBoss ? 0.044 : 0.032);
+    : cloneStylized3D(d.key, isBoss ? 0.040 : 0.028, true, true);
   mesh.scale.setScalar(d.scale);
 
   if (TEX.plates[kind]) {
@@ -3888,7 +4054,7 @@ function startPepeSecretCutscene() {
       window.DoomAudio?.setAwakenedMusic?.(false);
       window.DoomAudio?.sfxVictory?.();
 
-      const pepeRoot = cloneStylized3D('npc_pepe', 0.022, false);
+      const pepeRoot = cloneStylized3D('npc_pepe', 0.022, false, true);
       cs.startX = gx - 2.6; cs.startZ = gz - 4.0;
       cs.endX = state.px - 1.25; cs.endZ = state.pz - 1.15;
       const startY = getTerrainHeight(cs.startX, cs.startZ);
@@ -5761,7 +5927,7 @@ function loop(now) {
   lastT = now;
   if (state.mode === 'dialogue') {
     // STRICT DIALOGUE FREEZE: World, physics, snow, enemies & timers completely frozen (Time.timeScale = 0)!
-    composer.render();
+    renderComicFrame();
     return;
   }
 
@@ -5852,7 +6018,7 @@ function loop(now) {
     camera.lookAt(0, 4.5, -18);
     state.enemies.forEach((e) => { e.animT += dt; poseEnemy3D(e, dt); });
     updateParticlesAndShells(dt);
-    composer.render();
+    renderComicFrame();
     return;
   }
 
@@ -5879,16 +6045,16 @@ function loop(now) {
         state.meteors.splice(i, 1);
       }
     }
-    composer.render();
+    renderComicFrame();
     if (cs.t >= cs.duration) finishActiveCutscene();
     return;
   }
 
   if (state.mode !== 'playing') {
-    if (!(state.mode === 'paused' && inkMenu.state === 'open')) composer.render();
+    if (!(state.mode === 'paused' && inkMenu.state === 'open')) renderComicFrame();
     return;
   }
-  if (state.hitstop > 0) { state.hitstop = Math.max(0, state.hitstop - dt); composer.render(); return; }
+  if (state.hitstop > 0) { state.hitstop = Math.max(0, state.hitstop - dt); renderComicFrame(); return; }
 
   // Brief 0.25x Slow-Motion Time Scale during Wojak's 30% HP Awakening!
   let simDt = dt;
@@ -6857,7 +7023,7 @@ function loop(now) {
   renderCompass();
   // Throttle routine HUD DOM mutations to 10Hz (eliminates 60fps DOM layout thrashing!)
   if ((now | 0) % 100 < 20) updateHUD();
-  composer.render();
+  renderComicFrame();
 }
 
 function animate3DWeapons(dt, moving, tSec = 0, latVel = 0, fwdVel = 0) {
@@ -7110,7 +7276,7 @@ Promise.all(
   wpnParts.shellR = wpnMeshes.shotgun.getObjectByName('ShellR');
   weaponRig.add(wpnMeshes.shotgun);
 
-  wpnMeshes.revolver = cloneStylized3D('wpn_revolver', 0.010);
+  wpnMeshes.revolver = cloneStylized3D('wpn_revolver', 0.010, false, true);
   wpnMeshes.revolver.scale.setScalar(1.05);
   wpnMeshes.revolver.position.set(0.04, 0.02, -0.06);
   wpnMeshes.revolver.visible = false;
@@ -7119,7 +7285,7 @@ Promise.all(
   wpnParts.revHammer = wpnMeshes.revolver.getObjectByName('HammerPivot');
   weaponRig.add(wpnMeshes.revolver);
 
-  wpnMeshes.naga = cloneStylized3D('wpn_naga_fang', 0.010);
+  wpnMeshes.naga = cloneStylized3D('wpn_naga_fang', 0.010, false, true);
   wpnMeshes.naga.scale.setScalar(1.15);
   wpnMeshes.naga.position.set(0.06, 0.04, -0.10);
   wpnMeshes.naga.visible = false;
