@@ -158,27 +158,38 @@ body.theme-alley .boss-fill { background: var(--paper); }
   100% { opacity: 0; transform: translateY(-22px); }
 }
 
-/* Strict Monochrome High-Contrast Horror-Comic Crosshair */
+/* Strict Monochrome High-Contrast Horror-Comic Crosshair with Dynamic Recoil Bloom */
 .crosshair {
   position: fixed; top: 50%; left: 50%; width: 32px; height: 32px;
+  --ch-bloom: 0px;
   transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 .crosshair span {
   position: absolute; background: #ece7da;
   border: 2px solid #000000;
+  transition: transform 0.045s cubic-bezier(0.22, 1, 0.36, 1);
 }
 body.theme-alley .crosshair span { background: #ece7da; }
-.ch-l { left: 0; top: 14px; width: 10px; height: 4px; }
-.ch-r { right: 0; top: 14px; width: 10px; height: 4px; }
-.ch-t { top: 0; left: 14px; width: 4px; height: 10px; }
-.ch-b { bottom: 0; left: 14px; width: 4px; height: 10px; }
+.ch-l { left: 0; top: 14px; width: 10px; height: 4px; transform: translateX(calc(-1 * var(--ch-bloom))); }
+.ch-r { right: 0; top: 14px; width: 10px; height: 4px; transform: translateX(var(--ch-bloom)); }
+.ch-t { top: 0; left: 14px; width: 4px; height: 10px; transform: translateY(calc(-1 * var(--ch-bloom))); }
+.ch-b { bottom: 0; left: 14px; width: 4px; height: 10px; transform: translateY(var(--ch-bloom)); }
 .ch-dot { top: 14px; left: 14px; width: 4px; height: 4px; border-radius: 50%; }
 .hitmarker {
   position: absolute; inset: -6px; border: 2.5px solid #ece7da;
   box-shadow: 0 0 0 1.5px #000000;
-  transform: rotate(45deg); opacity: 0; transition: opacity 0.06s;
+  transform: rotate(45deg) scale(0.75); opacity: 0;
+  transition: opacity 0.055s, transform 0.08s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.06s;
 }
-.hitmarker.is-on { opacity: 1; }
+.hitmarker.is-on { opacity: 1; transform: rotate(45deg) scale(1.06); }
+.hitmarker.is-kill {
+  opacity: 1;
+  border-color: #ff2e28;
+  border-width: 3.5px;
+  transform: rotate(45deg) scale(1.38);
+  box-shadow: 0 0 0 2px #000000, 0 0 14px rgba(255, 46, 40, 0.85);
+}
 
 /* Bottom-Left Minimal Borderless Vitals */
 .hud-hp-wrap { position: fixed; bottom: 22px; left: 26px; width: min(176px, 34vw); }
