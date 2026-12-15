@@ -24,6 +24,15 @@ const IS_COARSE_ONLY = Boolean(window.matchMedia?.('(pointer: coarse) and (hover
 const IS_TOUCH = IS_COARSE_ONLY;
 const IS_MOBILE = IS_COARSE_ONLY && Math.min(window.innerWidth, window.innerHeight) <= 920;
 
+function makeSpring(v = 0) { return { v, d: 0 }; }
+function updateSpring(sp, target, stiffness, damping, dt) {
+  const h = Math.min(dt, 0.033);
+  const acc = (target - sp.v) * stiffness - sp.d * damping;
+  sp.d += acc * h;
+  sp.v += sp.d * h;
+  return sp.v;
+}
+
 function damp(cur, target, lambda, dt) {
   return cur + (target - cur) * (1 - Math.exp(-lambda * dt));
 }
@@ -1127,6 +1136,16 @@ const state = {
   wpn: 0, clips: [2, 6, 1], maxClips: [2, 6, 1], reserves: [26, 36, 999],
   reloading: 0, reloadDur: 0.90, shellsEjected: false,
   fireCD: 0, flashTime: 0, recoil: 0, revCylRot: 0, meleeT: 0, bobPhase: 0,
+  // Procedural Second-Order Spring-Damper FP Feel (Eye, Land, Tilt, Mouse Sway, Air Lag, Equip, Naga Slash)
+  eyeSpring: makeSpring(EYE_H),
+  landSpring: makeSpring(0),
+  tiltSpring: makeSpring(0),
+  wpnSwayX: makeSpring(0),
+  wpnSwayY: makeSpring(0),
+  wpnAirSpring: makeSpring(0),
+  wpnTiltSpring: makeSpring(0),
+  wpnPushSpring: makeSpring(0),
+  lookDeltaX: 0, lookDeltaY: 0, moveBlend: 0, wpnEquipT: 0, nagaSwingDir: 1, nagaSlashT: 0,
   hitstop: 0, shake: 0, bossAwake: false, portalUnlocked: false,
   colliders: [], losColliders: [], colliderGrid: new Map(), ramps: [], anchors: [], enemies: [], pickups: [],
   projectiles: [], shockwaves: [], particles: [], shells: [], decals: [],
@@ -2007,15 +2026,16 @@ function buildOpenWorldCity() {
   const gregMarker = makeQuestSprite('goldBang');
   gregMarker.position.set(-7.5, gregY + 3.85, 6.2);
   levelGroup.add(gregMarker);
+  const gregLegs = [];
+  gregorGrp.traverse((o) => {
+    if (o.name && /^Leg[LR][0-2]?$/.test(o.name)) gregLegs.push(o);
+  });
   state.gregorNpc = {
     root: gregorGrp, x: -7.5, y: gregY, z: 6.2,
     marker: gregMarker, markerKind: 'goldBang',
+    body: gregorGrp.getObjectByName('GregorBody'),
     armL: gregorGrp.getObjectByName('ArmL'), armR: gregorGrp.getObjectByName('ArmR'),
-    legs: [
-      gregorGrp.getObjectByName('LegL'), gregorGrp.getObjectByName('LegR'),
-      gregorGrp.getObjectByName('LegL1'), gregorGrp.getObjectByName('LegR1'),
-      gregorGrp.getObjectByName('LegL2'), gregorGrp.getObjectByName('LegR2')
-    ].filter(Boolean)
+    legs: gregLegs
   };
   state.colliders.push({ minX: -9.1, maxX: -5.9, minZ: 4.5, maxZ: 7.9, topY: gregY + 1.55, blocksLOS: false });
   rebuildColliderGrid();
@@ -2437,6 +2457,8 @@ function spawnEnemy(kind, x, z, isBoss = false) {
     homeX: x, homeZ: z, patrolX: patX, patrolZ: patZ, patrolWait: 0.6 + Math.random() * 1.8, patrolTimer: 6.0,
     alerted: isBoss || kind === 'sisyphus' || kind === 'dark_wojak', stuckT: 0, lastX: x, lastZ: z,
     squash: 1.0, squashVel: 0.0, trailT: 0,
+    stridePhase: Math.random() * Math.PI * 2, hitRecoil: 0, hitSide: 1,
+    deathRoll: (Math.random() < 0.5 ? -1 : 1) * (0.28 + Math.random() * 0.28),
     boulderThrowCD: 4.5, boulderWindupT: 0, boulderTeleRing: null, boulderReformT: 0,
     redCandleCD: 5.0, redCandleWindupT: 0, shadowDashCD: 2.6,
     j: {
@@ -2444,6 +2466,10 @@ function spawnEnemy(kind, x, z, isBoss = false) {
       jaw: mesh.getObjectByName('Jaw'), hammer: mesh.getObjectByName('Hammer'),
       gearL: mesh.getObjectByName('GearL'), gearR: mesh.getObjectByName('GearR'),
       wires: mesh.getObjectByName('Wires'),
+      staff: mesh.getObjectByName('StaffCandle'),
+      panicCore: mesh.getObjectByName('PanicCore'),
+      scythe: mesh.getObjectByName('ScytheBlade'),
+      boulderGlow: mesh.getObjectByName('BoulderGlow'),
       armL: mesh.getObjectByName('ArmL') || mesh.getObjectByName('ArmL1'),
       armL2: mesh.getObjectByName('ArmL2'),
       armR: mesh.getObjectByName('ArmR') || mesh.getObjectByName('ArmR1'),
@@ -4340,10 +4366,16 @@ function selectWeapon(idx) {
     showAlert('LOCKED — COMPLETE TRIAL I');
     return;
   }
+  const changed = state.wpn !== idx;
   state.wpn = idx;
   if (wpnMeshes.shotgun) wpnMeshes.shotgun.visible = (idx === 0);
   if (wpnMeshes.revolver) wpnMeshes.revolver.visible = (idx === 1);
   if (wpnMeshes.naga) wpnMeshes.naga.visible = (idx === 2);
+  if (changed) {
+    state.wpnEquipT = 0.26;
+    state.wpnAirSpring.d -= 1.65;
+    state.wpnTiltSpring.d += 2.4;
+  }
   wpnTabs.forEach((t, i) => t.classList.toggle('is-on', i === idx));
   updateHUD();
 }
@@ -4387,7 +4419,10 @@ function fireCurrentWeapon() {
   if (w === 2) {
     state.fireCD = 0.28 * panicMult;
     state.meleeT = 0.24;
-    state.recoil = 0.55;
+    state.nagaSlashT = 0.26;
+    state.nagaSwingDir = -(state.nagaSwingDir || 1);
+    state.recoil = 0.45;
+    state.wpnTiltSpring.d += state.nagaSwingDir * 5.2;
     window.DoomAudio?.sfxDash();
     const fx = -Math.sin(state.yaw), fz = -Math.cos(state.yaw);
     state.enemies.forEach((en) => {
@@ -4521,9 +4556,11 @@ function damageEnemy(enemy, dmg, bypassShield = false, isNagaFang = false) {
   }
   enemy.hp -= dmg;
   enemy.alerted = true;
-  // Elastic procedural squash & stretch impact feedback + micro trauma shake!
+  // Elastic procedural squash & stretch + anatomical directional hit-flinch recoil!
   enemy.squash = 0.78;
   enemy.squashVel = 3.6;
+  enemy.hitRecoil = Math.min(1.25, (enemy.hitRecoil || 0) + (dmg >= 60 ? 1.0 : 0.65));
+  enemy.hitSide = (Math.random() < 0.5 ? -1 : 1);
   addTrauma(dmg >= 90 ? 0.24 : 0.10);
   // Alert nearby allies within 16m when taking gunfire!
   for (const ally of state.enemies) {
@@ -4706,94 +4743,284 @@ function hurtPlayer(dmg, isPoison = false) {
 }
 
 // =========================================================================
-// ULTRA-SMOOTH 60-FPS INTERPOLATED ANIMATION + PROCEDURAL SQUASH & STRETCH!
+// ULTRA-ALIVE PROCEDURAL 3D ANIMATION SYSTEM (ARCHETYPE PERSONALITIES,
+// COUNTER-ROTATION, HEAD FOLLOW-THROUGH, HIT-FLINCH & GROUND-LOCKED STRIDE!)
 // =========================================================================
 function poseEnemy3D(e, dt) {
   const j = e.j;
   const t = e.animT;
+  const safeDt = Math.min(dt, 0.05);
 
-  // Elastic spring-damped squash & stretch deformation on hits, throws, slams & jumps!
-  const kSpring = 110, kDamp = 12;
+  // Cache resting base offsets once so lateral weight-shift never drifts
+  if (j.torso && e._torsoBaseX === undefined) {
+    e._torsoBaseX = j.torso.position.x;
+    e._torsoBaseY = j.torso.position.y;
+  }
+
+  // Elastic spring-damped squash & stretch deformation + smooth breathing volume
+  const breathPulse = (e.alive && e.aiState !== 'DEAD') ? Math.sin(t * (e.isBoss ? 2.1 : 2.9)) * 0.018 : 0;
+  const kSpring = 115, kDamp = 12.5;
   const force = (1.0 - (e.squash ?? 1.0)) * kSpring - (e.squashVel ?? 0) * kDamp;
-  e.squashVel = (e.squashVel ?? 0) + force * dt;
-  e.squash = Math.max(0.62, Math.min(1.42, (e.squash ?? 1.0) + e.squashVel * dt));
-  const invSq = 1.0 / Math.sqrt(e.squash);
-  e.mesh.scale.set(e.scale * invSq, e.scale * e.squash, e.scale * invSq);
+  e.squashVel = (e.squashVel ?? 0) + force * safeDt;
+  e.squash = Math.max(0.62, Math.min(1.42, (e.squash ?? 1.0) + e.squashVel * safeDt));
+  const sqY = e.squash + breathPulse;
+  const invSq = 1.0 / Math.sqrt(Math.max(0.4, sqY));
+  e.mesh.scale.set(e.scale * invSq, e.scale * sqY, e.scale * invSq);
 
+  // Decay anatomical hit-flinch recoil
+  e.hitRecoil = damp(e.hitRecoil || 0, 0, 11, safeDt);
+  const flinch = e.hitRecoil;
+  const fSide = e.hitSide || 1;
+
+  // Expressive Multi-Axis Death Collapse (stagger back, side roll, limb flail, ground thud settle)
   if (e.aiState === 'DEAD') {
-    e.deathFall = Math.min(1, e.deathFall + dt * 3.4);
-    const ease = 1 - Math.pow(1 - e.deathFall, 3);
-    e.root.rotation.x = -ease * (Math.PI * 0.48);
-    e.root.position.y = e.y + Math.max(0.16, (1 - ease) * 0.4);
+    e.deathFall = Math.min(1, e.deathFall + safeDt * 2.8);
+    const p = e.deathFall;
+    const ease = p < 0.78
+      ? Math.pow(p / 0.78, 2.2)
+      : 1.0 - Math.sin(((p - 0.78) / 0.22) * Math.PI) * 0.06; // subtle ground bounce!
+    e.root.rotation.x = -ease * (Math.PI * 0.49);
+    e.root.rotation.z = ease * (e.deathRoll || 0.32);
+    e.root.position.y = e.y + Math.max(0.14, (1 - ease) * 0.42);
+    if (j.torso) {
+      j.torso.rotation.x = damp(j.torso.rotation.x, -0.35, 10, safeDt);
+      j.torso.rotation.y = damp(j.torso.rotation.y, (e.deathRoll || 0.3) * 0.7, 10, safeDt);
+    }
+    if (j.head) j.head.rotation.x = damp(j.head.rotation.x, -0.55, 10, safeDt);
+    if (j.armL) { j.armL.rotation.x = damp(j.armL.rotation.x, -1.35, 9, safeDt); j.armL.rotation.z = damp(j.armL.rotation.z, 0.75, 9, safeDt); }
+    if (j.armR) { j.armR.rotation.x = damp(j.armR.rotation.x, -1.15, 9, safeDt); j.armR.rotation.z = damp(j.armR.rotation.z, -0.82, 9, safeDt); }
+    if (j.legL) j.legL.rotation.x = damp(j.legL.rotation.x, 0.25, 9, safeDt);
+    if (j.legR) j.legR.rotation.x = damp(j.legR.rotation.x, -0.18, 9, safeDt);
     return;
   }
 
-  if (j.gearL) j.gearL.rotation.x += dt * 4.5;
-  if (j.gearR) j.gearR.rotation.x -= dt * 4.5;
-  if (j.hammer) j.hammer.rotation.y = damp(j.hammer.rotation.y, Math.sin(t * 24) * (e.aiState === 'TELEGRAPH' ? 0.95 : 0.42), 18, dt);
+  if (j.gearL) j.gearL.rotation.x += safeDt * 4.5;
+  if (j.gearR) j.gearR.rotation.x -= safeDt * 4.5;
+  if (j.hammer) j.hammer.rotation.y = damp(j.hammer.rotation.y, Math.sin(t * 24) * (e.aiState === 'TELEGRAPH' ? 0.95 : 0.42), 18, safeDt);
   if (j.wires) j.wires.rotation.z = Math.sin(t * 5.2) * 0.08;
+
+  // Special boss/cultist sub-node animations (StaffCandle, PanicCore, ScytheBlade, BoulderGlow)
+  if (j.panicCore) {
+    const corePulse = 1.0 + Math.sin(t * (e.aiState === 'TELEGRAPH' ? 18 : 5.5)) * (e.aiState === 'TELEGRAPH' ? 0.22 : 0.09);
+    j.panicCore.scale.setScalar(corePulse);
+  }
+  if (j.boulderGlow) {
+    const gPulse = 1.0 + Math.sin(t * (e.aiState === 'BOULDER_WINDUP' ? 22 : 4.2)) * (e.aiState === 'BOULDER_WINDUP' ? 0.18 : 0.05);
+    j.boulderGlow.scale.setScalar(gPulse);
+  }
+  if (j.staff) {
+    j.staff.rotation.z = Math.sin(t * 3.8) * 0.08;
+  }
+
   const realSpd = e.actualSpeed || 0;
+  const spdNorm = Math.min(1.25, realSpd / Math.max(2.0, e.speed || 6.0));
+
+  // OUROBOROS WHEEL SERPENT: Ground-locked wheel roll + coiled breathing + spring hop + turn banking!
   if (j.ringPivot) {
-    // Roll strictly proportional to actual forward ground speed (ZERO spinning in place when idle or stopped!)
     if (realSpd > 0.25 && e.aiState !== 'STAGGER') {
-      j.ringPivot.rotation.x -= dt * Math.min(9.0, realSpd * 1.12);
+      j.ringPivot.rotation.x -= safeDt * Math.min(9.5, realSpd * 1.15);
     }
-    e.root.position.y = e.y + (realSpd > 1.2 ? Math.abs(Math.sin(t * 9.0)) * 0.07 : 0);
+    const targetBank = realSpd > 1.2 ? Math.sin(t * 5.5) * 0.10 * spdNorm : Math.sin(t * 2.4) * 0.04;
+    e.root.rotation.z = damp(e.root.rotation.z, targetBank + flinch * fSide * 0.26, 10, safeDt);
+    const hop = realSpd > 1.0 ? Math.abs(Math.sin(t * (5.5 + spdNorm * 4.5))) * 0.11 * spdNorm : Math.sin(t * 2.6) * 0.025;
+    e.root.position.y = damp(e.root.position.y, e.y + hop, 18, safeDt);
     return;
   }
+
+  // SISYPHUS BOULDER PIVOT
   if (j.boulderPivot) {
     if (e.boulderReformT > 0) {
-      e.boulderReformT -= dt;
+      e.boulderReformT -= safeDt;
       if (e.boulderReformT <= 0) {
         j.boulderPivot.visible = true;
         e.squash = 1.22; e.squashVel = -3.0;
       }
     }
     const windup = e.aiState === 'BOULDER_WINDUP';
-    const targetBPosY = windup ? 1.55 : 0.0;
-    j.boulderPivot.position.y = damp(j.boulderPivot.position.y, targetBPosY, 12, dt);
-    if (windup) j.boulderPivot.rotation.x -= dt * 3.8;
-    else if (realSpd > 0.25) j.boulderPivot.rotation.x -= dt * Math.min(4.8, realSpd * 0.72);
+    const targetBPosY = windup ? 1.62 : 0.0;
+    j.boulderPivot.position.y = damp(j.boulderPivot.position.y, targetBPosY, 12, safeDt);
+    if (windup) j.boulderPivot.rotation.x -= safeDt * 3.6;
+    else if (realSpd > 0.25) j.boulderPivot.rotation.x -= safeDt * Math.min(4.8, realSpd * 0.72);
   }
 
-  // Smoothly blend limb targets across all states — grounded to actual movement speed (no treadmill running in place!)
-  const moving = (e.aiState === 'CHASE' || e.aiState === 'PATROL') && realSpd > 0.55;
-  const freq = e.aiState === 'PATROL' ? 4.6 : (e.kind === 'dark_wojak' ? 11.2 : (e.isBoss ? 5.8 : 8.6));
-  const amp = e.aiState === 'PATROL' ? 0.52 : 1.0;
-  const swing = moving ? Math.sin(t * freq) * amp : Math.sin(t * 2.2) * 0.09;
+  // Continuous velocity-integrated stride phase (ZERO jumps when switching PATROL <-> CHASE!)
+  const moving = (e.aiState === 'CHASE' || e.aiState === 'PATROL') && realSpd > 0.45;
+  const strideRate = e.kind === 'dark_wojak' ? 1.48 : (e.kind === 'bear' || e.kind === 'fud_golem' || e.kind === 'bobo' ? 0.92 : (e.kind === 'sisyphus' ? 0.98 : 1.26));
+  if (moving) e.stridePhase = (e.stridePhase || 0) + safeDt * Math.max(2.6, realSpd * strideRate);
 
-  let torsoX = moving ? 0.12 : 0.03;
-  let torsoZ = moving ? swing * 0.065 : 0;
-  let armLX = -swing * 0.54 - 0.20;
-  let armRX = swing * 0.54 - 0.20;
-  let legLX = swing * 0.62;
-  let legRX = -swing * 0.62;
+  const p = e.stridePhase || 0;
+  // Asymmetric anatomical stride wave (snappy forward swing + heavy foot plant!)
+  const walkAmp = moving ? Math.min(1.0, 0.35 + spdNorm * 0.72) : 0;
+  const stride = (Math.sin(p) + 0.16 * Math.sin(2 * p)) * walkAmp;
+  const strideCos = Math.cos(p) * walkAmp;
+  const idleSway = Math.sin(t * 2.15);
+  const idleBreathe = Math.sin(t * 3.1);
 
+  // Archetype-specific base personality targets (3-axis torso, 3-axis head, 2-axis arms, asymmetric legs!)
+  let torsoX = 0.04 + idleBreathe * 0.025;
+  let torsoY = -stride * 0.24; // Anatomical upper-body counter-rotation!
+  let torsoZ = stride * 0.075;
+  let hipShiftX = stride * 0.065;
+  let headX = -torsoX * 0.55 + Math.abs(stride) * 0.06 + idleBreathe * 0.03;
+  let headY = -torsoY * 0.65 + (!moving ? Math.sin(t * 1.15) * 0.22 : 0);
+  let headZ = -torsoZ * 0.6 + (!moving ? Math.cos(t * 0.95) * 0.07 : 0);
+  let armLX = -stride * 0.58 - 0.18, armLZ = 0.08 + idleBreathe * 0.03;
+  let armRX =  stride * 0.58 - 0.18, armRZ = -0.08 - idleBreathe * 0.03;
+  let legLX =  stride * 0.64;
+  let legRX = -stride * 0.64;
+  let bobH = moving ? Math.abs(Math.sin(p)) * (e.isBoss ? 0.18 : 0.12) * walkAmp : Math.sin(t * 2.6) * 0.015;
+
+  if (e.kind === 'doomer') {
+    // Hunched desperate shambling runner with eerie head twitch & reaching claws!
+    torsoX = (moving ? 0.28 + spdNorm * 0.12 : 0.18) + idleBreathe * 0.04;
+    torsoZ = stride * 0.11 + 0.06; // subtle asymmetric limp!
+    headY += Math.sin(t * 3.7) * 0.14 + Math.sin(t * 8.3) * 0.05;
+    headZ += 0.14 + Math.sin(t * 2.9) * 0.08;
+    armLX = (e.alerted ? -0.92 - stride * 0.34 : -0.25 - stride * 0.45);
+    armRX = (e.alerted ? -0.82 + stride * 0.34 : -0.18 + stride * 0.45);
+    armLZ = 0.14; armRZ = -0.14;
+  } else if (e.kind === 'acolyte') {
+    // Sinister gliding cultist with hypnotic sway & staff-bearing right arm!
+    torsoX = (moving ? 0.10 : 0.02) + idleBreathe * 0.03;
+    torsoZ = Math.sin(t * 2.4) * 0.07;
+    armLX = -0.28 - stride * 0.28; armLZ = 0.18;
+    armRX = -0.68 + Math.sin(t * 2.8) * 0.09; armRZ = -0.22; // Holds StaffCandle upright!
+    legLX = stride * 0.42; legRX = -stride * 0.42;
+    bobH = 0.06 + Math.sin(t * 3.2) * 0.055; // Subtle hovering cultist glide!
+  } else if (e.kind === 'bear') {
+    // Heavy lumbering gorilla-bear swagger with massive shoulder roll!
+    torsoX = (moving ? 0.22 : 0.12) + idleBreathe * 0.04;
+    torsoY = -stride * 0.30;
+    torsoZ = stride * 0.16;
+    hipShiftX = stride * 0.11;
+    armLX = -stride * 0.65 - 0.32; armLZ = 0.24;
+    armRX =  stride * 0.65 - 0.32; armRZ = -0.24;
+    bobH = moving ? Math.abs(Math.sin(p)) * 0.15 * walkAmp : Math.sin(t * 2.2) * 0.02;
+  } else if (e.kind === 'sisyphus') {
+    // Deep muscular strain leaning forward into the heavy stone boulder!
+    torsoX = moving ? 0.36 + Math.abs(stride) * 0.06 : 0.22;
+    torsoY = -stride * 0.16;
+    torsoZ = stride * 0.09;
+    armLX = -1.18 + stride * 0.14; armLZ = 0.16;
+    armRX = -1.18 - stride * 0.14; armRZ = -0.16;
+    legLX = stride * 0.56; legRX = -stride * 0.56;
+    headX = -0.22 + Math.abs(stride) * 0.08;
+  } else if (e.kind === 'fud_golem') {
+    // Colossal earth-shaking stone stomp!
+    torsoX = (moving ? 0.15 : 0.05) + idleBreathe * 0.03;
+    torsoY = -stride * 0.26;
+    torsoZ = stride * 0.14;
+    armLX = -stride * 0.48 - 0.22; armLZ = 0.30;
+    armRX =  stride * 0.48 - 0.22; armRZ = -0.30;
+    legLX = stride * 0.46; legRX = -stride * 0.46;
+    bobH = moving ? Math.pow(Math.abs(Math.sin(p)), 1.6) * 0.22 * walkAmp : 0;
+  } else if (e.kind === 'liquidator') {
+    // Predatory floating phantom assassin with swept-back scythe arm!
+    torsoX = moving ? 0.32 : 0.16;
+    torsoY = 0.24 - stride * 0.18;
+    torsoZ = Math.sin(t * 3.4) * 0.08;
+    armLX = -0.45 - stride * 0.35; armLZ = 0.28;
+    armRX = 0.32 + Math.sin(t * 3.8) * 0.12; armRZ = -0.36; // Swept back ready to cleave!
+    legLX = stride * 0.48; legRX = -stride * 0.48;
+    bobH = 0.14 + Math.sin(t * 4.2) * 0.08; // Eerie floating stalk!
+  } else if (e.kind === 'bobo') {
+    // Towering imperial Bear Market King stride — Phase 2 adds furious hunched menace!
+    const rage = e.phase2 ? 1.0 : 0.0;
+    torsoX = (moving ? 0.16 + rage * 0.14 : 0.06 + rage * 0.08) + idleBreathe * 0.04;
+    torsoY = -stride * (0.28 + rage * 0.10);
+    torsoZ = stride * (0.14 + rage * 0.06);
+    armLX = -stride * 0.62 - 0.28 - rage * 0.25; armLZ = 0.26 + rage * 0.12;
+    armRX =  stride * 0.62 - 0.28 - rage * 0.25; armRZ = -0.26 - rage * 0.12;
+    headX = -0.10 - rage * 0.12;
+    headZ = Math.sin(t * 1.9) * 0.06;
+  } else if (e.kind === 'dark_wojak') {
+    // Hyper-agile martial shadow-sprint & dash crouch!
+    const dashing = (e.chargeT || 0) > 0;
+    torsoX = dashing ? 0.48 : (moving ? 0.24 : 0.08);
+    torsoY = -stride * 0.34;
+    torsoZ = (dashing ? (e.flank || 1) * 0.22 : stride * 0.09);
+    armLX = dashing ? 0.55 : (-stride * 0.82 - 0.24); armLZ = 0.18;
+    armRX = dashing ? 0.45 : ( stride * 0.82 - 0.24); armRZ = -0.18;
+    legLX = stride * 0.82; legRX = -stride * 0.82;
+    bobH = moving ? Math.abs(Math.sin(p)) * 0.15 * walkAmp : Math.sin(t * 3.0) * 0.02;
+  }
+
+  // Combat State Overrides (High-Contrast Anticipation -> Snappy Follow-Through -> Stagger!)
   if (e.aiState === 'STAGGER') {
-    torsoX = -0.36; armLX = -0.8; armRX = -0.8; legLX = 0; legRX = 0;
-  } else if (e.aiState === 'TELEGRAPH' || e.aiState === 'BOULDER_WINDUP' || e.aiState === 'CANDLE_WINDUP') {
-    // High-contrast anticipation wind-up pose!
-    torsoX = -0.30; armLX = -2.25; armRX = -2.25; legLX = 0.15; legRX = -0.15;
+    torsoX = -0.38; torsoY = fSide * 0.28; torsoZ = fSide * 0.16;
+    headX = -0.45; headZ = fSide * 0.22;
+    armLX = -0.75; armLZ = 0.55; armRX = -0.75; armRZ = -0.55;
+    legLX = 0.10; legRX = -0.10;
+  } else if (e.aiState === 'BOULDER_WINDUP') {
+    torsoX = -0.34; torsoY = 0; torsoZ = Math.sin(t * 28) * 0.04;
+    headX = -0.28;
+    armLX = -2.45; armLZ = 0.28; armRX = -2.45; armRZ = -0.28;
+    legLX = 0.22; legRX = -0.22;
+  } else if (e.aiState === 'CANDLE_WINDUP') {
+    torsoX = -0.36; torsoY = 0; torsoZ = Math.sin(t * 34) * 0.05;
+    headX = -0.30;
+    armLX = -2.20; armLZ = 0.65; armRX = -2.20; armRZ = -0.65;
+    legLX = 0.20; legRX = -0.20;
+  } else if (e.aiState === 'TELEGRAPH') {
+    if (e.kind === 'acolyte') {
+      // High sinister staff cast!
+      torsoX = -0.18; torsoY = -0.28; headX = -0.15;
+      armLX = -0.85; armLZ = 0.42; armRX = -2.15; armRZ = -0.35;
+    } else if (e.kind === 'liquidator') {
+      // Wide predatory scythe wind-up!
+      torsoX = -0.22; torsoY = -0.58; headY = 0.45;
+      armLX = -0.70; armLZ = 0.45; armRX = -2.35; armRZ = -0.75;
+    } else {
+      torsoX = -0.30; torsoY = -0.25; headX = -0.22;
+      armLX = -2.18; armLZ = 0.45; armRX = -2.18; armRZ = -0.45;
+    }
+    legLX = 0.16; legRX = -0.16;
   } else if (e.aiState === 'ATTACK') {
-    // Snappy follow-through slam/strike!
-    torsoX = 0.42; armLX = 0.85; armRX = 1.02;
+    if (e.kind === 'liquidator') {
+      // Explosive diagonal scythe cleave follow-through!
+      torsoX = 0.46; torsoY = 0.65; headY = -0.35;
+      armLX = 0.45; armLZ = 0.32; armRX = 1.18; armRZ = 0.52;
+    } else {
+      torsoX = 0.44; torsoY = 0.30; headX = 0.20;
+      armLX = 0.88; armLZ = 0.22; armRX = 1.05; armRZ = -0.22;
+    }
   }
 
-  const blend = (e.aiState === 'ATTACK') ? 24 : 13;
+  // Layer anatomical hit-flinch recoil on top of any pose (bullets visibly snap torso & head back!)
+  torsoX -= flinch * 0.34;
+  torsoY += flinch * fSide * 0.26;
+  torsoZ += flinch * fSide * 0.14;
+  headX  -= flinch * 0.48;
+  headZ  += flinch * fSide * 0.22;
+
+  const blend = (e.aiState === 'ATTACK') ? 26 : (e.aiState === 'TELEGRAPH' ? 16 : 12);
   if (j.torso) {
-    j.torso.rotation.x = damp(j.torso.rotation.x, torsoX, blend, dt);
-    j.torso.rotation.z = damp(j.torso.rotation.z, torsoZ, 12, dt);
+    j.torso.rotation.x = damp(j.torso.rotation.x, torsoX, blend, safeDt);
+    j.torso.rotation.y = damp(j.torso.rotation.y, torsoY, 12, safeDt);
+    j.torso.rotation.z = damp(j.torso.rotation.z, torsoZ, 12, safeDt);
+    j.torso.position.x = damp(j.torso.position.x, (e._torsoBaseX || 0) + hipShiftX, 12, safeDt);
   }
-  if (j.legL) j.legL.rotation.x = damp(j.legL.rotation.x, legLX, 14, dt);
-  if (j.legR) j.legR.rotation.x = damp(j.legR.rotation.x, legRX, 14, dt);
-  if (j.shinL) j.shinL.rotation.x = damp(j.shinL.rotation.x, Math.max(0, -swing) * 0.52, 14, dt);
-  if (j.shinR) j.shinR.rotation.x = damp(j.shinR.rotation.x, Math.max(0, swing) * 0.52, 14, dt);
-  if (j.armL) j.armL.rotation.x = damp(j.armL.rotation.x, armLX, blend, dt);
-  if (j.armR) j.armR.rotation.x = damp(j.armR.rotation.x, armRX, blend, dt);
-  if (j.armL2) j.armL2.rotation.x = damp(j.armL2.rotation.x, swing * 0.42 - 0.2, 12, dt);
-  if (j.armR2) j.armR2.rotation.x = damp(j.armR2.rotation.x, -swing * 0.42 - 0.2, 12, dt);
-  const bobH = moving ? Math.abs(swing) * (e.isBoss ? 0.18 : 0.11) : 0;
-  e.root.position.y = damp(e.root.position.y, e.y + bobH, 20, dt);
+  if (j.head) {
+    j.head.rotation.x = damp(j.head.rotation.x, headX, 14, safeDt);
+    j.head.rotation.y = damp(j.head.rotation.y, headY, 10, safeDt);
+    j.head.rotation.z = damp(j.head.rotation.z, headZ, 11, safeDt);
+  }
+  if (j.legL) j.legL.rotation.x = damp(j.legL.rotation.x, legLX, 15, safeDt);
+  if (j.legR) j.legR.rotation.x = damp(j.legR.rotation.x, legRX, 15, safeDt);
+  if (j.shinL) j.shinL.rotation.x = damp(j.shinL.rotation.x, Math.max(0, -strideCos) * 0.58, 15, safeDt);
+  if (j.shinR) j.shinR.rotation.x = damp(j.shinR.rotation.x, Math.max(0,  strideCos) * 0.58, 15, safeDt);
+  if (j.armL) {
+    j.armL.rotation.x = damp(j.armL.rotation.x, armLX, blend, safeDt);
+    j.armL.rotation.z = damp(j.armL.rotation.z, armLZ, 12, safeDt);
+  }
+  if (j.armR) {
+    j.armR.rotation.x = damp(j.armR.rotation.x, armRX, blend, safeDt);
+    j.armR.rotation.z = damp(j.armR.rotation.z, armRZ, 12, safeDt);
+  }
+  if (j.armL2) j.armL2.rotation.x = damp(j.armL2.rotation.x, stride * 0.42 - 0.2, 12, safeDt);
+  if (j.armR2) j.armR2.rotation.x = damp(j.armR2.rotation.x, -stride * 0.42 - 0.2, 12, safeDt);
+  e.root.rotation.z = damp(e.root.rotation.z, 0, 10, safeDt);
+  e.root.position.y = damp(e.root.position.y, e.y + bobH, 20, safeDt);
 }
 
 // =========================================================================
@@ -4943,6 +5170,15 @@ function launchOpenWorld(spawnKey = 'avenue') {
   window.DoomAudio?.setAwakenedMusic?.(false);
   state.clips = [2, 6, 1]; state.reserves = [26, 36, 999]; state.reloading = 0;
   state.fireCD = 0; state.flashTime = 0; state.recoil = 0; state.meleeT = 0;
+  state.eyeSpring.v = EYE_H; state.eyeSpring.d = 0;
+  state.landSpring.v = 0; state.landSpring.d = 0;
+  state.tiltSpring.v = 0; state.tiltSpring.d = 0;
+  state.wpnSwayX.v = 0; state.wpnSwayX.d = 0;
+  state.wpnSwayY.v = 0; state.wpnSwayY.d = 0;
+  state.wpnAirSpring.v = 0; state.wpnAirSpring.d = 0;
+  state.wpnTiltSpring.v = 0; state.wpnTiltSpring.d = 0;
+  state.wpnPushSpring.v = 0; state.wpnPushSpring.d = 0;
+  state.lookDeltaX = 0; state.lookDeltaY = 0; state.moveBlend = 0; state.wpnEquipT = 0.24; state.nagaSlashT = 0;
   state.dashCharges = 2; state.dashRechargeT = 0; state.dashTime = 0;
   state.sliding = false; state.slideT = 0;
   state.vx = 0; state.vy = 0; state.vz = 0; state.onGround = true; state.jumpsLeft = 1;
@@ -5076,11 +5312,15 @@ window.addEventListener('mousemove', (e) => {
     const my = Math.max(-120, Math.min(120, e.movementY || 0));
     state.yaw -= mx * 0.0022;
     state.pitch = Math.max(-1.38, Math.min(1.38, state.pitch - my * 0.0020));
+    state.lookDeltaX = Math.max(-45, Math.min(45, state.lookDeltaX + mx * 0.55));
+    state.lookDeltaY = Math.max(-45, Math.min(45, state.lookDeltaY + my * 0.55));
   } else if (pcDragLook) {
     const dx = e.clientX - pcLastX, dy = e.clientY - pcLastY;
     pcLastX = e.clientX; pcLastY = e.clientY;
     state.yaw -= dx * 0.0036;
     state.pitch = Math.max(-1.38, Math.min(1.38, state.pitch - dy * 0.0032));
+    state.lookDeltaX = Math.max(-45, Math.min(45, state.lookDeltaX + dx * 0.65));
+    state.lookDeltaY = Math.max(-45, Math.min(45, state.lookDeltaY + dy * 0.65));
   }
 });
 
@@ -5150,6 +5390,8 @@ touchLookZone?.addEventListener('pointermove', (e) => {
   lookLastX = e.clientX; lookLastY = e.clientY;
   state.yaw -= dx * 0.0046;
   state.pitch = Math.max(-1.38, Math.min(1.38, state.pitch - dy * 0.0038));
+  state.lookDeltaX = Math.max(-45, Math.min(45, state.lookDeltaX + dx * 0.65));
+  state.lookDeltaY = Math.max(-45, Math.min(45, state.lookDeltaY + dy * 0.65));
 });
 const resetTouchLook = (e) => { if (e.pointerId === lookPointerId) lookPointerId = null; };
 touchLookZone?.addEventListener('pointerup', resetTouchLook);
@@ -5532,10 +5774,18 @@ function loop(now) {
     state.poisonT = Math.max(0, state.poisonT - dt);
     hurtPlayer(2.8 * dt, true);
   }
-  // Animate Gregor the Bed Bug waving his beetle legs & show [E] interact prompt when near!
+  // Animate Gregor the Bed Bug with lively staggered 6-leg insect waves + gentle breathing rock!
   if (state.gregorNpc) {
-    const gt = now * 0.004;
-    state.gregorNpc.legs.forEach((lg, idx) => { lg.rotation.z = Math.sin(gt + idx * 1.1) * 0.28; });
+    const gt = now * 0.0036;
+    state.gregorNpc.legs.forEach((lg, idx) => {
+      const ph = gt + idx * 0.85;
+      lg.rotation.z = Math.sin(ph) * 0.26 + Math.sin(ph * 2.1) * 0.08;
+      lg.rotation.x = Math.cos(ph * 0.7) * 0.12;
+    });
+    if (state.gregorNpc.body) {
+      state.gregorNpc.body.rotation.z = Math.sin(gt * 0.55) * 0.045;
+      state.gregorNpc.body.scale.y = 1.0 + Math.sin(gt * 1.1) * 0.028;
+    }
     if (state.gregorNpc.armL) state.gregorNpc.armL.rotation.x = Math.sin(gt * 1.3) * 0.22;
     if (state.gregorNpc.armR) state.gregorNpc.armR.rotation.x = Math.cos(gt * 1.3) * 0.22;
     const nearG = Math.hypot(state.px - state.gregorNpc.x, state.pz - state.gregorNpc.z) < 5.8;
@@ -5574,18 +5824,20 @@ function loop(now) {
   if (inLen > 1.0) { inX /= inLen; inZ /= inLen; }
 
   const prevFov = camera.fov;
+  const baseFov = IS_MOBILE ? 80 : 75;
   if (state.dashTime > 0) {
     state.dashTime -= dt;
     state.vx = state.dashDirX * 21.0; state.vz = state.dashDirZ * 21.0;
-    camera.fov += (85 - camera.fov) * 0.25;
+    camera.fov = damp(camera.fov, baseFov + 11.5, 16, dt);
   } else if (state.sliding) {
     state.slideT -= dt;
     const sSpd = 12.8 * Math.max(0.45, state.slideT / 0.44);
     state.vx = state.slideDirX * sSpd; state.vz = state.slideDirZ * sSpd;
-    camera.fov += (82 - camera.fov) * 0.20;
+    camera.fov = damp(camera.fov, baseFov + 7.5, 13, dt);
     if (state.slideT <= 0 || !state.onGround) state.sliding = false;
   } else {
-    camera.fov += ((IS_MOBILE ? 80 : 75) - camera.fov) * 0.16;
+    const spdFovBoost = Math.min(2.4, Math.hypot(state.vx, state.vz) * 0.22);
+    camera.fov = damp(camera.fov, baseFov + spdFovBoost, 10, dt);
     const maxSpd = state.panicAura ? 7.2 : 9.6; // Snappy balanced FPS pace (fast enough to kite, slow enough for tension!)
     if (state.onGround) {
       state.vx += (inX * maxSpd - state.vx) * Math.min(1, dt * 13);
@@ -5627,6 +5879,9 @@ function loop(now) {
     }
     state.vy = 8.4; state.onGround = false; state.coyoteT = 0; state.jumpsLeft = 0; state.jumpBufT = 0;
     jumpedThisFrame = true;
+    // Physical jump launch spring kick (camera upward lift + weapon inertia drop!)
+    state.landSpring.d += 1.05;
+    state.wpnAirSpring.d -= 1.45;
     window.DoomAudio?.sfxSnowStep();
   }
 
@@ -5642,8 +5897,12 @@ function loop(now) {
     state.py += state.vy * dt;
     if (state.py <= supY) {
       state.py = supY; state.vy = 0; state.onGround = true;
-      if (wasInAir && prevVy < -4.2) {
-        state.landDip = Math.min(0.18, Math.abs(prevVy) * 0.014);
+      if (wasInAir && prevVy < -3.6) {
+        const imp = Math.min(1.0, Math.abs(prevVy) / 14.5);
+        state.landDip = Math.min(0.18, imp * 0.16);
+        state.landSpring.d -= 1.8 + imp * 2.4;
+        state.wpnAirSpring.d -= 1.6 + imp * 2.2;
+        if (imp > 0.55) addTrauma(imp * 0.14);
         window.DoomAudio?.sfxSnowStep();
       }
     } else state.onGround = false;
@@ -5669,33 +5928,50 @@ function loop(now) {
     finishRun(true); return;
   }
 
-  // Camera Height, Strafe Tilt, & Dynamic Quadratic Trauma Shake System!
+  // Second-Order Spring-Damper Camera: Smooth Slide Eye, Landing Rebound, Figure-8 Head-Bob, Idle Breath & Strafe/Dash Lean!
   const targetEye = state.sliding ? 1.12 : EYE_H;
-  const targetTilt = state.sliding ? 0.085 : (-strafeInput * 0.032);
-  state.strafeTilt += (targetTilt - state.strafeTilt) * Math.min(1, dt * 12);
-  state.landDip *= 0.82; state.shake *= 0.80;
+  const curEye = updateSpring(state.eyeSpring, targetEye, 195, 19, dt);
+  const landBounce = Math.max(-0.24, Math.min(0.14, updateSpring(state.landSpring, 0, 210, 16, dt)));
+
+  const hSpd = Math.hypot(state.vx, state.vz);
+  const latVel = state.vx * rx + state.vz * rz;
+  const fwdVel = state.vx * fx + state.vz * fz;
+  const moving = hSpd > 1.0 && state.onGround && !state.sliding;
+  state.moveBlend = damp(state.moveBlend || 0, moving ? Math.min(1, hSpd / 9.4) : 0, 11, dt);
+
+  if (moving) {
+    const strideFreq = 8.2 + Math.min(4.6, (hSpd / 9.6) * 4.2);
+    state.bobPhase += dt * strideFreq;
+    state.stepDist += hSpd * dt;
+    if (state.stepDist >= 3.05) { state.stepDist = 0; window.DoomAudio?.sfxSnowStep(); }
+  }
+
+  // Smooth Figure-8 Lissajous Head-Bob + subtle alive idle breathing
+  const breathY = Math.sin(tSec * 2.0) * 0.011 * (1 - state.moveBlend * 0.6);
+  const bobX = Math.cos(state.bobPhase * 0.5) * 0.024 * state.moveBlend;
+  const bobY = (Math.sin(state.bobPhase) * 0.052 + Math.cos(state.bobPhase * 0.5) * 0.012) * state.moveBlend;
+  const stepRoll = Math.cos(state.bobPhase * 0.5) * 0.0085 * state.moveBlend;
+
+  // Dynamic Strafe/Dash/Slide Camera Roll through Hooke's Law Spring
+  const dashLean = state.dashTime > 0 ? (-Math.sign(latVel || strafeInput || 1) * 0.058) : 0;
+  const targetTilt = state.sliding ? 0.092 : (-(latVel / 10.0) * 0.036 + dashLean);
+  state.strafeTilt = updateSpring(state.tiltSpring, targetTilt, 165, 16, dt);
+
+  state.landDip *= Math.pow(0.06, dt); state.shake *= Math.pow(0.05, dt);
   state.trauma = Math.max(0, state.trauma - dt * 1.65);
   const tr2 = state.trauma * state.trauma;
   const shX = Math.sin(tSec * 57.3) * tr2 * 0.26 + (Math.random() - 0.5) * state.shake;
   const shY = Math.cos(tSec * 63.7) * tr2 * 0.22 + (Math.random() - 0.5) * state.shake;
   const shRoll = Math.sin(tSec * 49.1) * tr2 * 0.055;
 
-  const hSpd = Math.hypot(state.vx, state.vz);
-  const moving = hSpd > 1.2 && state.onGround && !state.sliding;
-  if (moving) {
-    state.bobPhase += dt * 11.5;
-    state.stepDist += hSpd * dt;
-    if (state.stepDist >= 3.1) { state.stepDist = 0; window.DoomAudio?.sfxSnowStep(); }
-  }
-
   camera.position.set(
-    state.px + shX,
-    state.smoothPy + targetEye + (moving ? Math.sin(state.bobPhase) * 0.055 : 0) - state.landDip + shY,
-    state.pz
+    state.px + rx * bobX + shX,
+    state.smoothPy + curEye + bobY + breathY + landBounce + shY,
+    state.pz + rz * bobX
   );
-  camera.rotation.set(state.pitch, state.yaw, state.strafeTilt + shRoll);
+  camera.rotation.set(state.pitch, state.yaw, state.strafeTilt + stepRoll + shRoll);
 
-  animate3DWeapons(dt, moving);
+  animate3DWeapons(dt, moving, tSec, latVel, fwdVel);
 
   // Pickups
   state.pickups.forEach((p) => {
@@ -6267,17 +6543,95 @@ function loop(now) {
   composer.render();
 }
 
-function animate3DWeapons(dt, moving) {
-  state.recoil *= 0.78;
-  const swX = moving ? Math.cos(state.bobPhase * 0.5) * 0.022 : 0;
-  const swY = moving ? Math.abs(Math.sin(state.bobPhase * 0.5)) * 0.018 : 0;
-  const meleeFwd = state.meleeT > 0 ? Math.sin((state.meleeT / 0.32) * Math.PI) * -0.28 : 0;
-  const meleeTilt = state.meleeT > 0 ? Math.sin((state.meleeT / 0.32) * Math.PI) * 0.38 : 0;
-  const slideTilt = state.sliding ? -0.18 : 0;
+function animate3DWeapons(dt, moving, tSec = 0, latVel = 0, fwdVel = 0) {
+  // Frame-rate-independent recoil decay
+  state.recoil *= Math.pow(0.008, dt);
 
-  weaponRig.position.set(0.20 + swX, -0.31 - swY - state.landDip * 0.35, -0.48 + state.recoil * 0.16 + meleeFwd);
-  weaponRig.rotation.set(state.recoil * 0.32, meleeTilt, slideTilt);
+  // 1. Mouse / Touch Rotational Inertia Sway (Second-Order Spring!)
+  const targetSwayX = Math.max(-0.048, Math.min(0.048, -state.lookDeltaX * 0.00145));
+  const targetSwayY = Math.max(-0.042, Math.min(0.042, state.lookDeltaY * 0.00125));
+  state.lookDeltaX = damp(state.lookDeltaX, 0, 16, dt);
+  state.lookDeltaY = damp(state.lookDeltaY, 0, 16, dt);
+  const swLagX = updateSpring(state.wpnSwayX, targetSwayX, 175, 16, dt);
+  const swLagY = updateSpring(state.wpnSwayY, targetSwayY, 175, 16, dt);
 
+  // 2. Airborne Vertical Gravity Lag & Landing Weight Spring
+  const targetAirY = state.onGround ? 0 : Math.max(-0.065, Math.min(0.055, -state.vy * 0.0062));
+  const airY = Math.max(-0.14, Math.min(0.08, updateSpring(state.wpnAirSpring, targetAirY, 160, 14, dt)));
+
+  // 3. Strafe Roll, Forward/Back Inertia & Slide Tilt
+  const targetWpnTilt = (state.sliding ? -0.22 : 0) - (latVel / 10.0) * 0.055;
+  const wpnTilt = updateSpring(state.wpnTiltSpring, targetWpnTilt, 150, 14, dt);
+  const targetPushZ = Math.max(-0.025, Math.min(0.032, (fwdVel / 10.0) * 0.018));
+  const wpnPushZ = updateSpring(state.wpnPushSpring, targetPushZ, 130, 14, dt);
+
+  // 4. Organic Figure-8 Lissajous Walk Stride + Idle Alive Breathing
+  const mb = state.moveBlend || 0;
+  const idleBreathX = Math.cos(tSec * 1.15) * 0.0045 * (1 - mb * 0.5);
+  const idleBreathY = Math.sin(tSec * 2.15) * 0.0068 * (1 - mb * 0.5);
+  const fig8X = Math.cos(state.bobPhase * 0.5) * 0.026 * mb;
+  const fig8Y = (Math.sin(state.bobPhase) * 0.020 + Math.cos(state.bobPhase * 0.5) * 0.006) * mb;
+  const fig8Roll = Math.sin(state.bobPhase * 0.5) * 0.034 * mb;
+
+  // 5. Tactile Weapon Draw / Equip Raise
+  let equipY = 0, equipPitch = 0, equipRoll = 0;
+  if (state.wpnEquipT > 0) {
+    state.wpnEquipT = Math.max(0, state.wpnEquipT - dt);
+    const e = state.wpnEquipT / 0.26;
+    const ease = e * e;
+    equipY = -ease * 0.24;
+    equipPitch = -ease * 0.52;
+    equipRoll = ease * 0.26;
+  }
+
+  // 6. Melee Shove OR Dynamic Alternating Diagonal Naga Fang Cross-Slash!
+  let meleeX = 0, meleeY = 0, meleeZ = 0, meleePitch = 0, meleeYaw = 0, meleeRoll = 0;
+  if (state.wpn === 2 && state.nagaSlashT > 0) {
+    state.nagaSlashT = Math.max(0, state.nagaSlashT - dt);
+    const p = 1 - state.nagaSlashT / 0.26; // 0 -> 1
+    const dir = state.nagaSwingDir || 1;
+    if (p < 0.22) {
+      // Snappy wind-up anticipation
+      const w = p / 0.22;
+      meleeX = dir * 0.14 * w; meleeY = 0.09 * w; meleeZ = 0.06 * w;
+      meleePitch = 0.26 * w; meleeYaw = -dir * 0.35 * w; meleeRoll = -dir * 0.45 * w;
+    } else if (p < 0.62) {
+      // Explosive diagonal cross-cut sweep
+      const s = (p - 0.22) / 0.40;
+      const es = 1 - Math.pow(1 - s, 3);
+      meleeX = dir * (0.14 - 0.44 * es);
+      meleeY = 0.09 - 0.18 * es;
+      meleeZ = 0.06 - 0.34 * Math.sin(s * Math.PI);
+      meleePitch = 0.26 - 0.72 * es;
+      meleeYaw = dir * (-0.35 + 1.15 * es);
+      meleeRoll = dir * (-0.45 + 1.35 * es);
+    } else {
+      // Smooth wrist-snap recovery
+      const r = 1 - (p - 0.62) / 0.38;
+      const er = r * r;
+      meleeX = -dir * 0.30 * er; meleeY = -0.09 * er;
+      meleePitch = -0.46 * er; meleeYaw = dir * 0.80 * er; meleeRoll = dir * 0.90 * er;
+    }
+  } else if (state.meleeT > 0) {
+    const s = Math.sin((state.meleeT / 0.32) * Math.PI);
+    meleeZ = -0.28 * s;
+    meleeYaw = 0.36 * s;
+    meleeRoll = -0.18 * s;
+  }
+
+  const revFlip = (state.wpn === 1) ? state.recoil * 0.48 : state.recoil * 0.32;
+  weaponRig.position.set(
+    0.20 + fig8X + idleBreathX + swLagX + meleeX,
+    -0.31 + fig8Y + idleBreathY + swLagY + airY + equipY + meleeY,
+    -0.48 + state.recoil * 0.16 + wpnPushZ + meleeZ
+  );
+  weaponRig.rotation.set(
+    revFlip + swLagY * 1.4 + equipPitch + meleePitch + Math.sin(tSec * 2.15) * 0.008,
+    swLagX * 1.85 + meleeYaw,
+    wpnTilt + fig8Roll + swLagX * 1.1 + equipRoll + meleeRoll
+  );
+
+  // SHOTGUN ([0]) BREAK-ACTION RELOAD — 100% PRESERVED UNTOUCHED!
   if (state.wpn === 0 && wpnParts.barrelPivot) {
     if (state.reloading > 0) {
       state.reloading -= dt;
@@ -6304,20 +6658,22 @@ function animate3DWeapons(dt, moving) {
         state.clips[0] += take; state.reserves[0] -= take;
         updateHUD();
       }
-    } else wpnParts.barrelPivot.rotation.x *= 0.8;
+    } else wpnParts.barrelPivot.rotation.x *= Math.pow(0.02, dt);
   }
 
   if (state.wpn === 1 && wpnParts.revCyl) {
     if (state.reloading > 0) {
-      state.reloading -= dt; state.revCylRot += dt * 18;
-      weaponRig.rotation.z = Math.sin((state.reloading / state.reloadDur) * Math.PI) * 0.65;
+      state.reloading -= dt; state.revCylRot += dt * 22;
+      const rp = Math.sin((state.reloading / state.reloadDur) * Math.PI);
+      weaponRig.rotation.z += rp * 0.72;
+      weaponRig.rotation.x += rp * 0.24;
       if (state.reloading <= 0) {
         const need = state.maxClips[1] - state.clips[1], take = Math.min(need, state.reserves[1]);
         state.clips[1] += take; state.reserves[1] -= take; updateHUD();
       }
     }
-    wpnParts.revCyl.rotation.z += (state.revCylRot - wpnParts.revCyl.rotation.z) * Math.min(1, dt * 18);
-    if (wpnParts.revHammer) wpnParts.revHammer.rotation.x = -state.recoil * 0.65;
+    wpnParts.revCyl.rotation.z = damp(wpnParts.revCyl.rotation.z, state.revCylRot, 18, dt);
+    if (wpnParts.revHammer) wpnParts.revHammer.rotation.x = -state.recoil * 0.78;
   }
 }
 
