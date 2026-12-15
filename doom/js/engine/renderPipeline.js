@@ -428,6 +428,172 @@ export class StreetlampLightPool {
 }
 
 // =========================================================================
+// 7. SEAMLESS ATMOSPHERIC MOONLIT NIGHT SKY DOME SHADER (ZERO UV PINCHING!)
+// Slow drifting gothic storm clouds, luminous moon halo & cold horizon mist
+// =========================================================================
+export function createNoirSkyDome() {
+  const geo = new THREE.SphereGeometry(235, 32, 20);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uTime: { value: 0 }
+    },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec3 vDir;
+
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                   mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      float fbm(vec2 p) {
+        float v = 0.0, a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise(p);
+          p = p * 2.04 + vec2(17.1, 31.7);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec3 d = normalize(vDir);
+        float y = clamp(d.y, 0.0, 1.0);
+        // Deep abyssal midnight slate gradient matching scene.fog (0x090c14)
+        vec3 horizon = vec3(0.052, 0.068, 0.098);
+        vec3 zenith  = vec3(0.012, 0.018, 0.032);
+        vec3 col = mix(horizon, zenith, pow(y, 0.52));
+
+        // Seamless planar cloud projection above horizon (ZERO polar pinching!)
+        if (d.y > 0.02) {
+          vec2 cloudUv = d.xz / (d.y + 0.24);
+          float c1 = fbm(cloudUv * 1.35 + vec2(uTime * 0.008, -uTime * 0.005));
+          float c2 = fbm(cloudUv * 2.85 - vec2(uTime * 0.012, uTime * 0.006));
+          float clouds = smoothstep(0.38, 0.78, c1 * 0.65 + c2 * 0.35);
+          float horizonFade = smoothstep(0.02, 0.22, d.y);
+
+          // Eerie pale moon behind drifting storm clouds
+          vec3 moonDir = normalize(vec3(0.32, 0.52, -0.78));
+          float mDot = max(0.0, dot(d, moonDir));
+          float moonDisc = smoothstep(0.9982, 0.9994, mDot);
+          float moonHalo = pow(mDot, 12.0) * 0.34 + pow(mDot, 48.0) * 0.55;
+          vec3 cloudLit = mix(vec3(0.025, 0.034, 0.052), vec3(0.18, 0.23, 0.32), pow(mDot, 3.0) * 0.8 + 0.15);
+
+          col = mix(col, cloudLit, clouds * 0.72 * horizonFade);
+          col += vec3(0.72, 0.80, 0.94) * moonHalo * (1.0 - clouds * 0.45);
+          col += vec3(0.95, 0.96, 1.00) * moonDisc * (1.0 - clouds * 0.65) * 1.4;
+
+          // Subtle sparse cold stars peeking through clear zenith gaps
+          vec2 sCell = floor(cloudUv * 42.0);
+          float star = step(0.994, hash(sCell)) * (1.0 - clouds) * smoothstep(0.18, 0.55, d.y);
+          col += vec3(0.75, 0.84, 1.0) * star * 0.55;
+        }
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+// =========================================================================
+// 8. FRESNEL-SOFTENED VOLUMETRIC LIGHT CONE & HEAVENLY BEACON SHADERS
+// (Eliminates sharp geometric cone edges & opaque solid pillar look!)
+// =========================================================================
+export function createSoftVolumetricConeMat(colorHex = 0xffc67c, opacity = 0.22) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor:   { value: new THREE.Color(colorHex) },
+      uOpacity: { value: opacity }
+    },
+    vertexShader: `
+      varying vec3 vNormalV;
+      varying vec3 vPosV;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vPosV = mv.xyz;
+        vNormalV = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec3 vNormalV;
+      varying vec3 vPosV;
+      varying vec2 vUv;
+      void main() {
+        vec3 vDir = normalize(-vPosV);
+        // Silky Fresnel falloff dissolves hard geometric edges completely!
+        float edge = pow(abs(dot(normalize(vNormalV), vDir)), 2.2);
+        // Smooth vertical fade: bright near lamp bulb (vUv.y=1), melting to zero at ground (vUv.y=0)
+        float vert = smoothstep(0.0, 0.45, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
+        float alpha = edge * vert * uOpacity;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `
+  });
+}
+
+export function createSoftBeaconPillarMat(colorHex = 0xe8d9b5, opacity = 0.24) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor:   { value: new THREE.Color(colorHex) },
+      uOpacity: { value: opacity }
+    },
+    vertexShader: `
+      varying vec3 vNormalV;
+      varying vec3 vPosV;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vPosV = mv.xyz;
+        vNormalV = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec3 vNormalV;
+      varying vec3 vPosV;
+      varying vec2 vUv;
+      void main() {
+        vec3 vDir = normalize(-vPosV);
+        float edge = pow(abs(dot(normalize(vNormalV), vDir)), 2.4);
+        float vert = smoothstep(0.0, 0.14, vUv.y) * pow(1.0 - vUv.y, 0.85);
+        gl_FragColor = vec4(uColor, edge * vert * uOpacity);
+      }
+    `
+  });
+}
+
+// =========================================================================
 // 6. TIGHT PLAYER-FOLLOWING TEXEL-SNAPPED DIRECTIONAL SHADOW CAMERA
 // 10x sharper shadows (±48m frustum instead of blurry 284m!) with zero swim!
 // =========================================================================

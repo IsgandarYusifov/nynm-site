@@ -425,15 +425,17 @@ export function createNoirCityMaterials(IS_MOBILE = false) {
     envMapIntensity: 0.85
   }), { hatchStrength: 0.18, rimStrength: 0.30 });
 
-  // 8. Packed Wet Winter Snow Drifts (crisp subtle crystalline specular!)
+  // 8. Packed Dirty Winter Snowbanks (gritty relief normal + crisp crystalline glint!)
   const snowDriftMat = patchNoirPbrShader(new THREE.MeshStandardMaterial({
-    color: 0xcfd6e2,
+    color: 0xaab4c4,
+    map: pbrSnowRoad.map,
     normalMap: pbrSnowRoad.normalMap,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    roughness: 0.58,
+    normalScale: new THREE.Vector2(1.45, 1.45),
+    roughnessMap: pbrSnowRoad.roughnessMap,
+    roughness: 0.72,
     metalness: 0.04,
-    envMapIntensity: 0.92
-  }), { hatchStrength: 0.12, rimStrength: 0.38 });
+    envMapIntensity: 0.75
+  }), { hatchStrength: 0.14, rimStrength: 0.28 });
 
   // 9. Illustrated Gothic Tenement / Skyscraper Facades upgraded with LIVE auto-derived Normal + Roughness!
   const makeFacadePbr = (url, tintHex, rx, ry, emissiveStrength = 0.0) => {
@@ -527,11 +529,12 @@ export function upgradeGlbToNoirPbr(root, opts = {}) {
       }
 
       if (isShotgun) {
-        // Keep shotgun's beloved dark-gunmetal + weathered-wood silhouette intact with real PBR glint!
-        old.roughness = Math.min(0.62, Math.max(0.24, old.roughness ?? 0.42));
-        old.metalness = Math.max(0.32, old.metalness ?? 0.45);
-        old.envMapIntensity = 1.25;
-        patchNoirPbrShader(old, { hatchStrength: 0.10, rimStrength: 0.24, heightFog: 0.0 });
+        // Keep shotgun's beloved silhouette 100% intact with rich oiled gunmetal PBR (zero chrome blowout!)
+        old.color.multiplyScalar(0.68);
+        old.roughness = Math.min(0.68, Math.max(0.36, old.roughness ?? 0.48));
+        old.metalness = Math.min(0.55, Math.max(0.28, old.metalness ?? 0.42));
+        old.envMapIntensity = 0.85;
+        patchNoirPbrShader(old, { hatchStrength: 0.14, rimStrength: 0.18, heightFog: 0.0 });
         return;
       }
 

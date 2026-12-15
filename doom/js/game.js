@@ -18,14 +18,17 @@ import {
   createNoirCityMaterials,
   upgradeGlbToNoirPbr,
   patchNoirPbrShader
-} from './engine/pbrMaterials.js?v=46';
+} from './engine/pbrMaterials.js?v=48';
 import {
   buildNoirNightPMREM,
   createNoirPostPipeline,
   createVolumetricFlashlightBeam,
   StreetlampLightPool,
-  updateFollowShadowCamera
-} from './engine/renderPipeline.js?v=47';
+  updateFollowShadowCamera,
+  createNoirSkyDome,
+  createSoftVolumetricConeMat,
+  createSoftBeaconPillarMat
+} from './engine/renderPipeline.js?v=48';
 import { DiscreteFrameSequence } from './engine/perFrameAnimator.js?v=46';
 
 const EYE_H = 2.15;
@@ -254,6 +257,7 @@ function renderComicFrame() {
 
   if (state.skyDome) {
     state.skyDome.position.set(camera.position.x, 0, camera.position.z);
+    if (state.skyDome.material?.uniforms?.uTime) state.skyDome.material.uniforms.uTime.value = fNow * 0.001;
   }
 
   // Player-following texel-snapped directional shadow frustum refreshed every 3 frames (10x sharper shadows!)
@@ -278,7 +282,7 @@ const weaponRig = new THREE.Group();
 weaponRig.position.set(0.20, -0.31, -0.48);
 camera.add(weaponRig);
 
-const wpnKeyLight = new THREE.PointLight(0xffffff, 2.1, 4.5, 1);
+const wpnKeyLight = new THREE.PointLight(0x9ab4d6, 0.52, 4.0, 1.4);
 wpnKeyLight.position.set(-0.35, 0.55, 0.1);
 camera.add(wpnKeyLight);
 
@@ -708,32 +712,35 @@ function makeHiddenInkMuralTex(variant = 0) {
   return t;
 }
 
-function makeComicBillboardMat(lines, fontSize = 112, _border = '#000000', _accent = '#000000', bg = '#dad5c7') {
+function makeComicBillboardMat(lines, fontSize = 112, _border = '#000000', _accent = '#000000', bg = '#12151c') {
   const c = document.createElement('canvas'); c.width = 768; c.height = 384;
   const g = c.getContext('2d');
-  const darkBg = (bg === '#14161b' || bg === '#000000');
-  const baseBg = darkBg ? '#060606' : '#dcd7c9';
-  const fg = darkBg ? '#ebe6d8' : '#000000';
-  g.fillStyle = baseBg; g.fillRect(0, 0, 768, 384);
-  // Distressed ink border, corner splatters, paper scratches & cross-hatched grime!
-  g.strokeStyle = fg; g.lineWidth = 20; g.strokeRect(10, 10, 748, 364);
-  g.lineWidth = 5; g.strokeRect(24, 24, 720, 336);
-  g.fillStyle = fg;
-  for (let i = 0; i < 42; i++) {
-    const sx = (i * 97) % 768, sy = (i < 21 ? 14 + (i % 34) : 335 + (i % 34));
-    g.beginPath(); g.arc(sx, sy, 4 + (i % 10), 0, Math.PI * 2); g.fill();
+  // Gritty dark weathered metal noir billboard (no bright white paper rectangles!)
+  const grad = g.createLinearGradient(0, 0, 0, 384);
+  grad.addColorStop(0, '#131720');
+  grad.addColorStop(1, '#090b10');
+  g.fillStyle = grad; g.fillRect(0, 0, 768, 384);
+  g.strokeStyle = '#6c7788'; g.lineWidth = 14; g.strokeRect(10, 10, 748, 364);
+  g.strokeStyle = '#d4d9e2'; g.lineWidth = 3; g.strokeRect(24, 24, 720, 336);
+  // Subtle rain streaks & rivets along billboard border
+  for (let i = 0; i < 36; i++) {
+    const sx = (i * 97) % 768;
+    g.fillStyle = 'rgba(0,0,0,0.38)';
+    g.fillRect(sx, 0, 3 + (i % 5), 384);
   }
-  g.strokeStyle = darkBg ? 'rgba(230,226,214,0.18)' : 'rgba(0,0,0,0.22)'; g.lineWidth = 2;
-  for (let k = 0; k < 65; k++) {
-    const x = (k * 67) % 768, y = (k * 43) % 384;
-    g.beginPath(); g.moveTo(x, y); g.lineTo(x + 26, y + 22); g.stroke();
-  }
-  g.fillStyle = fg; g.font = `900 ${fontSize}px "Archivo", Impact, sans-serif`;
+  g.fillStyle = '#e5e9f0'; g.font = `900 ${fontSize}px "Archivo", Impact, sans-serif`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   if (lines.length === 1) g.fillText(lines[0], 384, 198);
   else { g.fillText(lines[0], 384, 134); g.fillText(lines[1], 384, 258); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  return new THREE.MeshBasicMaterial({ map: t });
+  return patchNoirPbrShader(new THREE.MeshStandardMaterial({
+    map: t,
+    emissive: new THREE.Color(0xc8d4e6),
+    emissiveMap: t,
+    emissiveIntensity: 0.48,
+    roughness: 0.52,
+    metalness: 0.35
+  }), { hatchStrength: 0.10, rimStrength: 0.16 });
 }
 
 function makeInkSplatterDecalTex(hex = '#14161b') {
@@ -1260,12 +1267,8 @@ function buildOpenWorldCity() {
 
   streetlampPool.clear();
 
-  // 360° Cold Moonlit Gothic Night Sky Dome (seamless dark noir atmosphere!)
-  const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(235, 28, 16),
-    new THREE.MeshBasicMaterial({ map: TEX.skyDome, color: 0x5c6e8a, side: THREE.BackSide, fog: false })
-  );
-  skyDome.rotation.y = Math.PI * 0.5;
+  // 360° Seamless Procedural Atmospheric Moonlit Storm Sky Dome (ZERO polar UV pinching!)
+  const skyDome = createNoirSkyDome();
   levelGroup.add(skyDome);
   state.skyDome = skyDome;
 
@@ -1345,13 +1348,10 @@ function buildOpenWorldCity() {
     return null;
   };
 
-  const lampConeGeo = new THREE.ConeGeometry(2.9, 6.0, 14, 1, true);
-  const lampConeMat = new THREE.MeshBasicMaterial({
-    color: 0xffc880, transparent: true, opacity: 0.068,
-    blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false
-  });
+  const lampConeGeo = new THREE.ConeGeometry(3.2, 6.2, 20, 1, true);
+  const lampConeMat = createSoftVolumetricConeMat(0xffc67c, 0.24);
   const lampBulbGeo = new THREE.SphereGeometry(0.18, 8, 6);
-  const lampBulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 2.0, 1.1), toneMapped: false });
+  const lampBulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.85, 1.0), toneMapped: false });
   const addStreetlamp = (x, yOff, z, rotY) => {
     const y = getTerrainHeight(x, z) + yOff;
     addProp('prop_streetlamp', x, y, z, 1.05, rotY, 0.3, 0.014, 6.0, true);
@@ -1842,13 +1842,13 @@ function buildOpenWorldCity() {
   state.gateMarker = { spr: gateSpr, baseY: acropY + 11.5, x: 0, z: -124 };
 
   const beamCore = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.4, 5.8, 160, 20, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xf7f1dd, transparent: true, opacity: 0.68, side: THREE.DoubleSide, depthWrite: false, fog: false })
+    new THREE.CylinderGeometry(1.6, 5.2, 160, 24, 1, true),
+    createSoftBeaconPillarMat(0xe8dcbf, 0.30)
   );
   beamCore.position.set(0, acropY + 75, -142); levelGroup.add(beamCore);
   const beamOuter = new THREE.Mesh(
-    new THREE.CylinderGeometry(4.2, 13.5, 165, 20, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xebd7a6, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, fog: false })
+    new THREE.CylinderGeometry(4.6, 13.5, 165, 24, 1, true),
+    createSoftBeaconPillarMat(0x9fb8db, 0.14)
   );
   beamOuter.position.set(0, acropY + 75, -142); levelGroup.add(beamOuter);
 
@@ -2160,9 +2160,10 @@ function buildOpenWorldCity() {
   const gregLight = new THREE.PointLight(0xe6e1d3, 5.5, 12, 1.5);
   gregLight.position.set(-7.5, gregY + 3.4, 6.2);
   levelGroup.add(gregLight);
-  // Overhead floating golden quest marker (! / ?) above Gregor's iron bed!
+  // Overhead floating golden quest marker (! / ?) above Gregor's iron bed (sleek horror-noir scale!)
   const gregMarker = makeQuestSprite('goldBang');
-  gregMarker.position.set(-7.5, gregY + 3.85, 6.2);
+  gregMarker.scale.multiplyScalar(0.62);
+  gregMarker.position.set(-7.5, gregY + 3.45, 6.2);
   levelGroup.add(gregMarker);
   const gregLegs = [];
   gregorGrp.traverse((o) => {
