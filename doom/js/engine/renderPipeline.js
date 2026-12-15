@@ -110,41 +110,36 @@ const NOIR_FINISH_FRAGMENT = /* glsl */ `
   uniform float uCamNear;
   uniform float uCamFar;
 
-  float getLinearDepth(vec2 coord) {
-    float rawD = readDepth(coord);
-    return viewZToOrthographicDepth(
-      perspectiveDepthToViewZ(rawD, uCamNear, uCamFar),
-      uCamNear,
-      uCamFar
-    ) * (uCamFar - uCamNear) + uCamNear;
+  float linD(float zBuf) {
+    float zNdc = zBuf * 2.0 - 1.0;
+    return (2.0 * uCamNear * uCamFar) / max(0.0001, (uCamFar + uCamNear - zNdc * (uCamFar - uCamNear)));
   }
 
-  void mainUv(inout vec2 uv) {
+  void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth, out vec4 outputColor) {
+    vec2 sampleUv = uv;
     if (uShock > 0.002) {
       vec2 sc = uv - 0.5;
       float sd = length(sc);
       float wave = sin(sd * 26.0 - uTime * 16.0) * exp(-sd * 3.0) * uShock * 0.028;
-      uv = clamp(uv + normalize(sc + vec2(0.0001)) * wave, 0.0, 1.0);
+      sampleUv = clamp(uv + normalize(sc + vec2(0.0001)) * wave, 0.0, 1.0);
     }
-  }
 
-  void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth, out vec4 outputColor) {
-    vec3 col = inputColor.rgb;
+    vec3 col = (uShock > 0.002) ? texture2D(inputBuffer, sampleUv).rgb : inputColor.rgb;
 
     // Optional trauma chromatic aberration
     if (uChroma > 0.002) {
-      vec2 caOff = (uv - 0.5) * uChroma * 0.028 + vec2(uChroma * 0.006, 0.0);
-      float rC = texture2D(inputBuffer, clamp(uv + caOff, 0.0, 1.0)).r;
-      float bC = texture2D(inputBuffer, clamp(uv - caOff, 0.0, 1.0)).b;
+      vec2 caOff = (sampleUv - 0.5) * uChroma * 0.028 + vec2(uChroma * 0.006, 0.0);
+      float rC = texture2D(inputBuffer, clamp(sampleUv + caOff, 0.0, 1.0)).r;
+      float bC = texture2D(inputBuffer, clamp(sampleUv - caOff, 0.0, 1.0)).b;
       col = vec3(rC, col.g, bC);
     }
 
     // 1. Subtle Distance-Attenuated Depth Silhouette Accent (4m..30m, soft multiply — NEVER cartoon!)
-    float dC = getLinearDepth(uv);
+    float dC = linD(depth);
     float isSky = step(0.9992, depth);
     vec2 tx = texelSize * mix(1.25, 0.75, smoothstep(4.0, 32.0, dC));
-    float dR = getLinearDepth(uv + vec2(tx.x, 0.0));
-    float dU = getLinearDepth(uv + vec2(0.0, tx.y));
+    float dR = linD(readDepth(clamp(uv + vec2(tx.x, 0.0), 0.0, 1.0)));
+    float dU = linD(readDepth(clamp(uv + vec2(0.0, tx.y), 0.0, 1.0)));
     float dGrad = (abs(dR - dC) + abs(dU - dC)) / max(0.75, dC * 0.16);
     float distFade = 1.0 - smoothstep(5.0, 32.0, dC);
     float edgeInk = smoothstep(0.32, 0.85, dGrad) * distFade * (1.0 - isSky);
@@ -261,8 +256,11 @@ export function createNoirPostPipeline(renderer, scene, camera, viewport, IS_MOB
     preset: IS_MOBILE ? SMAAPreset.LOW : SMAAPreset.MEDIUM
   });
 
-  const effectPass = new EffectPass(camera, bloomEffect, noirFinish, toneMappingEffect, smaaEffect);
+  const effectPass = new EffectPass(camera, bloomEffect, noirFinish, toneMappingEffect);
   composer.addPass(effectPass);
+
+  const smaaPass = new EffectPass(camera, smaaEffect);
+  composer.addPass(smaaPass);
 
   // Expose legacy-compatible uniform handles (so all cutscenes/realmMode calls work cleanly!)
   const uMap = noirFinish.uniforms;

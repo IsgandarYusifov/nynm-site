@@ -25,7 +25,7 @@ import {
   createVolumetricFlashlightBeam,
   StreetlampLightPool,
   updateFollowShadowCamera
-} from './engine/renderPipeline.js?v=46';
+} from './engine/renderPipeline.js?v=47';
 import { DiscreteFrameSequence } from './engine/perFrameAnimator.js?v=46';
 
 const EYE_H = 2.15;
