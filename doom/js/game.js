@@ -1066,6 +1066,173 @@ const ASSET_LIST = [
   ['arch_gothic_ruin', 'models/lore/arch_gothic_ruin.glb?v=19']
 ];
 
+// =========================================================================
+// RUNTIME HUMANOID RIG AUTO-ARTICULATOR (TRUE UPPER-BODY PARENTING +
+// EXACT TRIANGLE-BISECT KNEE & ELBOW JOINTS ON ALL MOB & BOSS GLB MODELS!)
+// =========================================================================
+function splitGeometryAtY(srcGeo, splitY) {
+  const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo;
+  const pos = g.getAttribute('position');
+  if (!pos || pos.count < 3) return null;
+  const nrm = g.getAttribute('normal');
+  const uv = g.getAttribute('uv');
+  const upPos = [], upNrm = [], upUv = [];
+  const loPos = [], loNrm = [], loUv = [];
+  const readV = (idx) => ({
+    x: pos.getX(idx), y: pos.getY(idx), z: pos.getZ(idx),
+    nx: nrm ? nrm.getX(idx) : 0, ny: nrm ? nrm.getY(idx) : 1, nz: nrm ? nrm.getZ(idx) : 0,
+    u: uv ? uv.getX(idx) : 0, v: uv ? uv.getY(idx) : 0
+  });
+  const lerpV = (a, b, t) => ({
+    x: a.x + (b.x - a.x) * t, y: splitY, z: a.z + (b.z - a.z) * t,
+    nx: a.nx + (b.nx - a.nx) * t, ny: a.ny + (b.ny - a.ny) * t, nz: a.nz + (b.nz - a.nz) * t,
+    u: a.u + (b.u - a.u) * t, v: a.v + (b.v - a.v) * t
+  });
+  const pushV = (arrP, arrN, arrU, v) => {
+    arrP.push(v.x, v.y, v.z);
+    if (nrm) arrN.push(v.nx, v.ny, v.nz);
+    if (uv) arrU.push(v.u, v.v);
+  };
+  for (let i = 0; i < pos.count; i += 3) {
+    const vs = [readV(i), readV(i + 1), readV(i + 2)];
+    const above = [vs[0].y >= splitY, vs[1].y >= splitY, vs[2].y >= splitY];
+    const cnt = (above[0] ? 1 : 0) + (above[1] ? 1 : 0) + (above[2] ? 1 : 0);
+    if (cnt === 3) {
+      pushV(upPos, upNrm, upUv, vs[0]); pushV(upPos, upNrm, upUv, vs[1]); pushV(upPos, upNrm, upUv, vs[2]);
+    } else if (cnt === 0) {
+      pushV(loPos, loNrm, loUv, vs[0]); pushV(loPos, loNrm, loUv, vs[1]); pushV(loPos, loNrm, loUv, vs[2]);
+    } else {
+      const loneAbove = (cnt === 1);
+      const li = above.findIndex((a) => a === loneAbove);
+      const v0 = vs[li], v1 = vs[(li + 1) % 3], v2 = vs[(li + 2) % 3];
+      const t01 = (splitY - v0.y) / ((v1.y - v0.y) || 1e-6);
+      const t02 = (splitY - v0.y) / ((v2.y - v0.y) || 1e-6);
+      const i01 = lerpV(v0, v1, t01), i02 = lerpV(v0, v2, t02);
+      const [loneP, loneN, loneU] = loneAbove ? [upPos, upNrm, upUv] : [loPos, loNrm, loUv];
+      const [pairP, pairN, pairU] = loneAbove ? [loPos, loNrm, loUv] : [upPos, upNrm, upUv];
+      pushV(loneP, loneN, loneU, v0); pushV(loneP, loneN, loneU, i01); pushV(loneP, loneN, loneU, i02);
+      pushV(pairP, pairN, pairU, i01); pushV(pairP, pairN, pairU, v1); pushV(pairP, pairN, pairU, v2);
+      pushV(pairP, pairN, pairU, i01); pushV(pairP, pairN, pairU, v2); pushV(pairP, pairN, pairU, i02);
+    }
+  }
+  const build = (arrP, arrN, arrU) => {
+    if (arrP.length < 9) return null;
+    const bg = new THREE.BufferGeometry();
+    bg.setAttribute('position', new THREE.Float32BufferAttribute(arrP, 3));
+    if (nrm && arrN.length === arrP.length) bg.setAttribute('normal', new THREE.Float32BufferAttribute(arrN, 3));
+    else bg.computeVertexNormals();
+    if (uv && arrU.length > 0) bg.setAttribute('uv', new THREE.Float32BufferAttribute(arrU, 2));
+    return bg;
+  };
+  return { upper: build(upPos, upNrm, upUv), lower: build(loPos, loNrm, loUv) };
+}
+
+function articulateLimbPivot(limbNode, lowerName, isArm = false, key = '') {
+  if (!limbNode || limbNode.getObjectByName(lowerName)) return;
+  limbNode.updateMatrixWorld(true);
+  const invLimb = new THREE.Matrix4().copy(limbNode.matrixWorld).invert();
+  const bodyMeshes = [], propMeshes = [];
+  const box = new THREE.Box3();
+  const tmpBox = new THREE.Box3();
+  const tmpMat = new THREE.Matrix4();
+
+  limbNode.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    if (/Staff|Scythe|Shield|Weapon|Candle|Blade/i.test(o.name || '')) {
+      propMeshes.push(o);
+      return;
+    }
+    bodyMeshes.push(o);
+    o.geometry.computeBoundingBox();
+    tmpBox.copy(o.geometry.boundingBox);
+    tmpMat.multiplyMatrices(invLimb, o.matrixWorld);
+    tmpBox.applyMatrix4(tmpMat);
+    box.union(tmpBox);
+  });
+  if (bodyMeshes.length === 0 || box.isEmpty()) return;
+
+  const dropH = -box.min.y;
+  const spanZ = box.max.z - box.min.z;
+  // Skip horizontal pushing arms (e.g. Sisyphus braced into his boulder)
+  if (isArm && (dropH < 0.56 || spanZ > dropH * 1.45)) return;
+  if (!isArm && dropH < 0.50) return;
+
+  let splitY = box.min.y * 0.50;
+  // For staff/scythe casters whose arm mesh extends low, anchor elbow right at true anatomical elbow height
+  if (isArm && (key === 'mob_acolyte' || key === 'boss_liquidator')) {
+    splitY = Math.max(splitY, -0.58);
+  }
+  const cx = (box.min.x + box.max.x) * 0.5;
+  const cz = (box.min.z + box.max.z) * 0.5;
+  const jointRad = Math.max(0.06, Math.min(box.max.x - box.min.x, box.max.z - box.min.z) * 0.36);
+
+  const lowerPivot = new THREE.Group();
+  lowerPivot.name = lowerName;
+  lowerPivot.position.set(cx, splitY, cz);
+  limbNode.add(lowerPivot);
+  lowerPivot.updateMatrixWorld(true);
+
+  let jointMat = null;
+  for (const m of bodyMeshes) {
+    tmpMat.multiplyMatrices(invLimb, m.matrixWorld);
+    const baked = m.geometry.clone();
+    baked.applyMatrix4(tmpMat);
+    const parts = splitGeometryAtY(baked, splitY);
+    if (!parts) continue;
+    jointMat = jointMat || m.material;
+    if (parts.upper) {
+      const um = new THREE.Mesh(parts.upper, m.material);
+      um.name = `${m.name}_Upper`;
+      limbNode.add(um);
+    }
+    if (parts.lower) {
+      parts.lower.translate(-cx, -splitY, -cz);
+      const lm = new THREE.Mesh(parts.lower, m.material);
+      lm.name = `${m.name}_Lower`;
+      lowerPivot.add(lm);
+    }
+    m.parent?.remove(m);
+  }
+  // Sculpted joint-cap sphere inside the knee/elbow seam prevents any visual gap when bending deeply!
+  if (jointMat) {
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(jointRad, 10, 8), jointMat);
+    cap.name = `${lowerName}_JointCap`;
+    lowerPivot.add(cap);
+  }
+  // Attach held props (StaffCandle, ScytheBlade) to the articulated forearm so they swing with the elbow!
+  for (const pm of propMeshes) {
+    lowerPivot.attach(pm);
+  }
+}
+
+const HUMANOID_RIG_KEYS = new Set([
+  'mob_doomer', 'mob_bear', 'mob_sisyphus', 'mob_acolyte',
+  'boss_fud_golem', 'boss_liquidator', 'boss_bobo_king'
+]);
+
+function articulateHumanoidRig(root, key) {
+  if (!HUMANOID_RIG_KEYS.has(key)) return;
+  root.updateMatrixWorld(true);
+  const torso = root.getObjectByName('Torso');
+  const head = root.getObjectByName('Head');
+  const armL = root.getObjectByName('ArmL');
+  const armR = root.getObjectByName('ArmR');
+  const legL = root.getObjectByName('LegL');
+  const legR = root.getObjectByName('LegR');
+
+  // 1. Connect floating lore-model upper bodies cleanly onto Torso so leaning/twisting moves Head & Arms together!
+  if (torso) {
+    if (head && head.parent !== torso) torso.attach(head);
+    if (armL && armL.parent !== torso) torso.attach(armL);
+    if (armR && armR.parent !== torso) torso.attach(armR);
+  }
+  // 2. Bisect straight legs & arms into true articulated Thigh+Knee (ShinL/R) and UpperArm+Elbow (ForearmL/R)!
+  articulateLimbPivot(legL, 'ShinL', false, key);
+  articulateLimbPivot(legR, 'ShinR', false, key);
+  articulateLimbPivot(armL, 'ForearmL', true, key);
+  articulateLimbPivot(armR, 'ForearmR', true, key);
+}
+
 function cloneStylized3D(key, outlineThick = 0.022, castsShadow = true) {
   const root = MODELS[key].clone(true);
   root.traverse((o) => { if (o.isMesh && o.material) o.material = o.material.clone(); });
@@ -1145,7 +1312,11 @@ const state = {
   wpnAirSpring: makeSpring(0),
   wpnTiltSpring: makeSpring(0),
   wpnPushSpring: makeSpring(0),
+  camKickSpring: makeSpring(0),
+  camRollKickSpring: makeSpring(0),
+  fovPunch: 0,
   lookDeltaX: 0, lookDeltaY: 0, moveBlend: 0, wpnEquipT: 0, nagaSwingDir: 1, nagaSlashT: 0,
+  muzzleSmokes: [], bulletHoles: [],
   hitstop: 0, shake: 0, bossAwake: false, portalUnlocked: false,
   colliders: [], losColliders: [], colliderGrid: new Map(), ramps: [], anchors: [], enemies: [], pickups: [],
   projectiles: [], shockwaves: [], particles: [], shells: [], decals: [],
@@ -1171,7 +1342,7 @@ function buildOpenWorldCity() {
   state.steamPuffs = []; state.embers = []; state.watchers = [];
   state.boulders = []; state.enemyBoulders = []; state.meteors = [];
   state.greenCandles = []; state.redCandles = []; state.trails = [];
-  state.lightningArcs = []; state.pixelHearts = [];
+  state.lightningArcs = []; state.pixelHearts = []; state.muzzleSmokes = []; state.bulletHoles = [];
   state.gregorNpc = null; state.gateMarker = null; state.cutscene = null;
   state.bossAwake = false; state.portalUnlocked = false; state.anchorsBroken = 0;
 
@@ -3022,6 +3193,72 @@ function createComicProjectileMesh(isCrimson = false, isBoss = false) {
 }
 
 // Fast graphic-novel bullet tracer streak from muzzle -> target/distance (visual polish ONLY!)
+const BULLET_HOLE_GEO = new THREE.PlaneGeometry(0.28, 0.28);
+const BULLET_HOLE_MAT = new THREE.MeshBasicMaterial({
+  map: TEX.inkDecal, color: 0x050505, transparent: true, opacity: 0.92,
+  depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3
+});
+const MUZZLE_RING_GEO = new THREE.RingGeometry(0.08, 0.14, 16);
+const CHARGE_ORB_GEO = new THREE.IcosahedronGeometry(0.32, 1);
+
+function raycastWallImpact(ox, oy, oz, dx, dy, dz, maxD = 54) {
+  const step = 0.75;
+  for (let d = 1.4; d <= maxD; d += step) {
+    const px = ox + dx * d, py = oy + dy * d, pz = oz + dz * d;
+    if (Math.abs(px) > WORLD_HALF || Math.abs(pz) > WORLD_HALF) return null;
+    const cols = getNearbyColliders(px, pz, 0.45);
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i];
+      if (px >= c.minX && px <= c.maxX && pz >= c.minZ && pz <= c.maxZ && py <= c.topY && py >= (c.minY ?? -20)) {
+        // Compute nearest face normal cleanly
+        const dl = Math.abs(px - c.minX), dr = Math.abs(c.maxX - px);
+        const dn = Math.abs(pz - c.minZ), ds = Math.abs(c.maxZ - pz);
+        const dt = Math.abs(c.topY - py);
+        const m = Math.min(dl, dr, dn, ds, dt);
+        let nx = 0, ny = 0, nz = 0, hx = px, hy = py, hz = pz;
+        if (m === dl) { nx = -1; hx = c.minX - 0.03; }
+        else if (m === dr) { nx = 1; hx = c.maxX + 0.03; }
+        else if (m === dn) { nz = -1; hz = c.minZ - 0.03; }
+        else if (m === ds) { nz = 1; hz = c.maxZ + 0.03; }
+        else { ny = 1; hy = c.topY + 0.03; }
+        return { x: hx, y: hy, z: hz, nx, ny, nz, dist: d };
+      }
+    }
+    const gy = getTerrainHeight(px, pz);
+    if (py <= gy + 0.04) return { x: px, y: gy + 0.04, z: pz, nx: 0, ny: 1, nz: 0, dist: d };
+  }
+  return null;
+}
+
+function addBulletHoleDecal(x, y, z, nx, ny, nz, isShotgun = false) {
+  const m = new THREE.Mesh(BULLET_HOLE_GEO, BULLET_HOLE_MAT);
+  m.position.set(x, y, z);
+  m.lookAt(x + nx, y + ny, z + nz);
+  m.rotation.z = Math.random() * Math.PI * 2;
+  m.scale.setScalar(isShotgun ? (0.65 + Math.random() * 0.45) : (1.1 + Math.random() * 0.35));
+  levelGroup.add(m);
+  state.bulletHoles.push(m);
+  if (state.bulletHoles.length > 48) levelGroup.remove(state.bulletHoles.shift());
+}
+
+function spawnMuzzleSmoke(x, y, z, dirX, dirZ, isShotgun = false) {
+  // 1. Expanding ink-white comic muzzle shock-ring
+  const rMat = new THREE.MeshBasicMaterial({ color: 0xf4f0e4, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false });
+  const ring = new THREE.Mesh(MUZZLE_RING_GEO, rMat);
+  ring.position.set(x, y, z);
+  ring.lookAt(x + dirX, y, z + dirZ);
+  levelGroup.add(ring);
+  state.muzzleSmokes.push({ mesh: ring, mat: rMat, vx: dirX * 2.2, vy: 0.15, vz: dirZ * 2.2, grow: isShotgun ? 8.5 : 5.5, life: 0.14, maxLife: 0.14 });
+
+  // 2. Soft rising gunpowder ink-smoke puff
+  const sMat = new THREE.SpriteMaterial({ map: TEX.steamPuff, color: 0xded9cb, transparent: true, opacity: isShotgun ? 0.44 : 0.30, depthWrite: false });
+  const sp = new THREE.Sprite(sMat);
+  sp.position.set(x + dirX * 0.15, y + 0.04, z + dirZ * 0.15);
+  sp.scale.setScalar(isShotgun ? 0.52 : 0.32);
+  levelGroup.add(sp);
+  state.muzzleSmokes.push({ mesh: sp, mat: sMat, vx: dirX * 1.1 + (Math.random() - 0.5) * 0.5, vy: 1.35, vz: dirZ * 1.1 + (Math.random() - 0.5) * 0.5, grow: 2.2, life: 0.42, maxLife: 0.42 });
+}
+
 function spawnBulletTracer(startPos, endPos, isRevolver = false) {
   const geo = new THREE.BufferGeometry().setFromPoints([startPos, endPos]);
   const mat = new THREE.LineBasicMaterial({
@@ -4443,6 +4680,10 @@ function fireCurrentWeapon() {
   state.flashTime = 0.075;
   state.recoil = w === 0 ? 1.0 : 0.72;
   state.shake = w === 0 ? 0.05 : 0.025;
+  // Physical camera pitch/roll recoil kickback spring + snappy FOV thump (shotgun stats/reload untouched!)
+  state.camKickSpring.d += w === 0 ? 0.78 : 0.54;
+  state.camRollKickSpring.d += (Math.random() < 0.5 ? -1 : 1) * (w === 0 ? 0.36 : 0.22);
+  state.fovPunch = Math.min(3.5, (state.fovPunch || 0) + (w === 0 ? 2.6 : 1.5));
   if (w === 1) state.revCylRot += Math.PI / 3;
 
   muzzleGroup.visible = true;
@@ -4451,11 +4692,19 @@ function fireCurrentWeapon() {
   muzzleLight.intensity = w === 0 ? 18 : 12;
   w === 0 ? window.DoomAudio?.sfxShotgun() : window.DoomAudio?.sfxChaingun();
 
+  const curEyeY = state.smoothPy + (state.eyeSpring ? state.eyeSpring.v : EYE_H);
+  const fwdX0 = -Math.sin(state.yaw), fwdZ0 = -Math.cos(state.yaw);
+  const rx0 = Math.cos(state.yaw), rz0 = -Math.sin(state.yaw);
+  spawnMuzzleSmoke(state.px + rx0 * 0.20 + fwdX0 * 1.05, curEyeY - 0.16, state.pz + rz0 * 0.20 + fwdZ0 * 1.05, fwdX0, fwdZ0, w === 0);
+
   const pellets = w === 0 ? 8 : 1;
   const spread = w === 0 ? 0.085 : 0.01;
+  const cosP = Math.cos(state.pitch), sinP = Math.sin(state.pitch);
   for (let p = 0; p < pellets; p++) {
     const yawOff = (Math.random() - 0.5) * spread;
+    const pitchOff = (Math.random() - 0.5) * spread * 0.75;
     const dirX = -Math.sin(state.yaw + yawOff), dirZ = -Math.cos(state.yaw + yawOff);
+    const rayX = dirX * cosP, rayY = Math.sin(state.pitch + pitchOff), rayZ = dirZ * cosP;
 
     let bestTarget = null, bestKind = null, bestDist = 64;
 
@@ -4480,23 +4729,32 @@ function fireCurrentWeapon() {
       }
     }
 
+    let wallHit = null;
     if (bestKind === 'anchor') {
       damageAnchor(bestTarget, w === 0 ? 18 : 54);
     } else if (bestKind === 'enemy') {
       damageEnemy(bestTarget, w === 0 ? (bestDist < 12 ? 19 : 13) : 54, false);
+    } else if (w === 1 || p % 2 === 0) {
+      wallHit = raycastWallImpact(state.px, curEyeY, state.pz, rayX, rayY, rayZ, 54);
+      if (wallHit) {
+        addBulletHoleDecal(wallHit.x, wallHit.y, wallHit.z, wallHit.nx, wallHit.ny, wallHit.nz, w === 0);
+        if (w === 1 || p === 0 || p === 4) {
+          spawnInkBurst(wallHit.x + wallHit.nx * 0.12, wallHit.y + wallHit.ny * 0.12, wallHit.z + wallHit.nz * 0.12, 0xebe6d8, w === 1 ? 6 : 4, 5.5);
+        }
+      }
     }
 
-    // Crisp comic-ink bullet tracer streak from muzzle to impact (3 streaks for shotgun fan, 1 for .44 revolver)
+    // Crisp comic-ink bullet tracer streak stopping cleanly at enemies OR wall impact!
     if (w === 1 || p % 3 === 0) {
-      const mDist = bestTarget ? bestDist : 38;
-      const rx = Math.cos(state.yaw), rz = -Math.sin(state.yaw);
-      const pStart = new THREE.Vector3(state.px + rx * 0.22 + dirX * 0.9, state.smoothPy + EYE_H - 0.18, state.pz + rz * 0.22 + dirZ * 0.9);
-      const pitchSin = Math.sin(state.pitch);
-      const pEnd = new THREE.Vector3(
-        state.px + dirX * mDist,
-        bestTarget ? (bestTarget.y + (bestTarget.h ? bestTarget.h * 0.55 : 2.0)) : (state.smoothPy + EYE_H + pitchSin * mDist),
-        state.pz + dirZ * mDist
-      );
+      const mDist = bestTarget ? bestDist : (wallHit ? wallHit.dist : 38);
+      const pStart = new THREE.Vector3(state.px + rx0 * 0.22 + dirX * 0.95, curEyeY - 0.18, state.pz + rz0 * 0.22 + dirZ * 0.95);
+      const pEnd = wallHit
+        ? new THREE.Vector3(wallHit.x, wallHit.y, wallHit.z)
+        : new THREE.Vector3(
+            state.px + dirX * mDist,
+            bestTarget ? (bestTarget.y + (bestTarget.h ? bestTarget.h * 0.55 : 2.0)) : (curEyeY + sinP * mDist),
+            state.pz + dirZ * mDist
+          );
       spawnBulletTracer(pStart, pEnd, w === 1);
     }
   }
@@ -4789,8 +5047,12 @@ function poseEnemy3D(e, dt) {
     if (j.head) j.head.rotation.x = damp(j.head.rotation.x, -0.55, 10, safeDt);
     if (j.armL) { j.armL.rotation.x = damp(j.armL.rotation.x, -1.35, 9, safeDt); j.armL.rotation.z = damp(j.armL.rotation.z, 0.75, 9, safeDt); }
     if (j.armR) { j.armR.rotation.x = damp(j.armR.rotation.x, -1.15, 9, safeDt); j.armR.rotation.z = damp(j.armR.rotation.z, -0.82, 9, safeDt); }
-    if (j.legL) j.legL.rotation.x = damp(j.legL.rotation.x, 0.25, 9, safeDt);
-    if (j.legR) j.legR.rotation.x = damp(j.legR.rotation.x, -0.18, 9, safeDt);
+    if (j.legL) j.legL.rotation.x = damp(j.legL.rotation.x, 0.28, 9, safeDt);
+    if (j.legR) j.legR.rotation.x = damp(j.legR.rotation.x, -0.16, 9, safeDt);
+    if (j.shinL) j.shinL.rotation.x = damp(j.shinL.rotation.x, -0.62, 9, safeDt);
+    if (j.shinR) j.shinR.rotation.x = damp(j.shinR.rotation.x, -0.34, 9, safeDt);
+    if (j.foreL) j.foreL.rotation.x = damp(j.foreL.rotation.x, 0.42, 9, safeDt);
+    if (j.foreR) j.foreR.rotation.x = damp(j.foreR.rotation.x, 0.65, 9, safeDt);
     return;
   }
 
@@ -4864,126 +5126,151 @@ function poseEnemy3D(e, dt) {
   let headX = -torsoX * 0.55 + Math.abs(stride) * 0.06 + idleBreathe * 0.03;
   let headY = -torsoY * 0.65 + (!moving ? Math.sin(t * 1.15) * 0.22 : 0);
   let headZ = -torsoZ * 0.6 + (!moving ? Math.cos(t * 0.95) * 0.07 : 0);
-  let armLX = -stride * 0.58 - 0.18, armLZ = 0.08 + idleBreathe * 0.03;
-  let armRX =  stride * 0.58 - 0.18, armRZ = -0.08 - idleBreathe * 0.03;
-  let legLX =  stride * 0.64;
-  let legRX = -stride * 0.64;
+  let armLX = -stride * 0.58 - 0.14, armLZ = 0.08 + idleBreathe * 0.03;
+  let armRX =  stride * 0.58 - 0.14, armRZ = -0.08 - idleBreathe * 0.03;
+  // Real anatomical knee (negative X = backward fold) & elbow (positive X = forward flex) targets!
+  let legLX =  stride * 0.62;
+  let legRX = -stride * 0.62;
+  const kneeLiftL = Math.pow(Math.max(0, Math.sin(p + 0.85)), 1.35) * walkAmp;
+  const kneeLiftR = Math.pow(Math.max(0, Math.sin(p + Math.PI + 0.85)), 1.35) * walkAmp;
+  let shinLX = -0.14 - kneeLiftL * 0.82;
+  let shinRX = -0.14 - kneeLiftR * 0.82;
+  let foreLX = 0.34 + Math.max(0, -stride) * 0.46;
+  let foreRX = 0.34 + Math.max(0,  stride) * 0.46;
   let bobH = moving ? Math.abs(Math.sin(p)) * (e.isBoss ? 0.18 : 0.12) * walkAmp : Math.sin(t * 2.6) * 0.015;
 
   if (e.kind === 'doomer') {
-    // Hunched desperate shambling runner with eerie head twitch & reaching claws!
-    torsoX = (moving ? 0.28 + spdNorm * 0.12 : 0.18) + idleBreathe * 0.04;
-    torsoZ = stride * 0.11 + 0.06; // subtle asymmetric limp!
+    // Hunched desperate shambling runner with eerie head twitch & clawed bent elbows!
+    torsoX = (moving ? 0.26 + spdNorm * 0.10 : 0.16) + idleBreathe * 0.04;
+    torsoZ = stride * 0.11 + 0.06;
     headY += Math.sin(t * 3.7) * 0.14 + Math.sin(t * 8.3) * 0.05;
     headZ += 0.14 + Math.sin(t * 2.9) * 0.08;
-    armLX = (e.alerted ? -0.92 - stride * 0.34 : -0.25 - stride * 0.45);
-    armRX = (e.alerted ? -0.82 + stride * 0.34 : -0.18 + stride * 0.45);
+    armLX = (e.alerted ? 0.55 - stride * 0.32 : -stride * 0.45);
+    armRX = (e.alerted ? 0.48 + stride * 0.32 :  stride * 0.45);
     armLZ = 0.14; armRZ = -0.14;
+    foreLX = e.alerted ? 0.92 : 0.48;
+    foreRX = e.alerted ? 0.86 : 0.44;
   } else if (e.kind === 'acolyte') {
-    // Sinister gliding cultist with hypnotic sway & staff-bearing right arm!
+    // Sinister gliding cultist with hypnotic sway & staff-bearing bent right forearm!
     torsoX = (moving ? 0.10 : 0.02) + idleBreathe * 0.03;
     torsoZ = Math.sin(t * 2.4) * 0.07;
-    armLX = -0.28 - stride * 0.28; armLZ = 0.18;
-    armRX = -0.68 + Math.sin(t * 2.8) * 0.09; armRZ = -0.22; // Holds StaffCandle upright!
+    armLX = 0.18 - stride * 0.28; armLZ = 0.18; foreLX = 0.52;
+    armRX = 0.28 + Math.sin(t * 2.8) * 0.08; armRZ = -0.16; foreRX = 0.42;
     legLX = stride * 0.42; legRX = -stride * 0.42;
-    bobH = 0.06 + Math.sin(t * 3.2) * 0.055; // Subtle hovering cultist glide!
+    bobH = 0.06 + Math.sin(t * 3.2) * 0.055;
   } else if (e.kind === 'bear') {
-    // Heavy lumbering gorilla-bear swagger with massive shoulder roll!
-    torsoX = (moving ? 0.22 : 0.12) + idleBreathe * 0.04;
+    // Heavy lumbering gorilla-bear swagger with massive shoulder roll & bent brawler arms!
+    torsoX = (moving ? 0.20 : 0.10) + idleBreathe * 0.04;
     torsoY = -stride * 0.30;
     torsoZ = stride * 0.16;
     hipShiftX = stride * 0.11;
-    armLX = -stride * 0.65 - 0.32; armLZ = 0.24;
-    armRX =  stride * 0.65 - 0.32; armRZ = -0.24;
+    armLX = -stride * 0.62 + 0.16; armLZ = 0.24; foreLX = 0.62 + Math.max(0, -stride) * 0.32;
+    armRX =  stride * 0.62 + 0.16; armRZ = -0.24; foreRX = 0.62 + Math.max(0,  stride) * 0.32;
     bobH = moving ? Math.abs(Math.sin(p)) * 0.15 * walkAmp : Math.sin(t * 2.2) * 0.02;
   } else if (e.kind === 'sisyphus') {
-    // Deep muscular strain leaning forward into the heavy stone boulder!
-    torsoX = moving ? 0.36 + Math.abs(stride) * 0.06 : 0.22;
-    torsoY = -stride * 0.16;
-    torsoZ = stride * 0.09;
-    armLX = -1.18 + stride * 0.14; armLZ = 0.16;
-    armRX = -1.18 - stride * 0.14; armRZ = -0.16;
-    legLX = stride * 0.56; legRX = -stride * 0.56;
-    headX = -0.22 + Math.abs(stride) * 0.08;
+    // Deep muscular strain pressing horizontal sculpted arms into the heavy stone boulder!
+    torsoX = moving ? 0.24 + Math.abs(stride) * 0.05 : 0.14;
+    torsoY = -stride * 0.14;
+    torsoZ = stride * 0.08;
+    armLX = -0.05 + stride * 0.12; armLZ = 0.08;
+    armRX = -0.05 - stride * 0.12; armRZ = -0.08;
+    legLX = stride * 0.54; legRX = -stride * 0.54;
+    shinLX = -0.22 - kneeLiftL * 0.72; shinRX = -0.22 - kneeLiftR * 0.72;
+    headX = -0.16 + Math.abs(stride) * 0.06;
   } else if (e.kind === 'fud_golem') {
     // Colossal earth-shaking stone stomp!
-    torsoX = (moving ? 0.15 : 0.05) + idleBreathe * 0.03;
+    torsoX = (moving ? 0.14 : 0.04) + idleBreathe * 0.03;
     torsoY = -stride * 0.26;
     torsoZ = stride * 0.14;
-    armLX = -stride * 0.48 - 0.22; armLZ = 0.30;
-    armRX =  stride * 0.48 - 0.22; armRZ = -0.30;
+    armLX = -stride * 0.46 + 0.12; armLZ = 0.30; foreLX = 0.56;
+    armRX =  stride * 0.46 + 0.12; armRZ = -0.30; foreRX = 0.56;
     legLX = stride * 0.46; legRX = -stride * 0.46;
+    shinLX = -0.18 - kneeLiftL * 0.65; shinRX = -0.18 - kneeLiftR * 0.65;
     bobH = moving ? Math.pow(Math.abs(Math.sin(p)), 1.6) * 0.22 * walkAmp : 0;
   } else if (e.kind === 'liquidator') {
-    // Predatory floating phantom assassin with swept-back scythe arm!
-    torsoX = moving ? 0.32 : 0.16;
-    torsoY = 0.24 - stride * 0.18;
+    // Predatory floating phantom assassin with poised scythe forearm!
+    torsoX = moving ? 0.28 : 0.14;
+    torsoY = 0.22 - stride * 0.18;
     torsoZ = Math.sin(t * 3.4) * 0.08;
-    armLX = -0.45 - stride * 0.35; armLZ = 0.28;
-    armRX = 0.32 + Math.sin(t * 3.8) * 0.12; armRZ = -0.36; // Swept back ready to cleave!
+    armLX = 0.22 - stride * 0.32; armLZ = 0.26; foreLX = 0.65;
+    armRX = -0.24 + Math.sin(t * 3.8) * 0.10; armRZ = -0.30; foreRX = 0.58;
     legLX = stride * 0.48; legRX = -stride * 0.48;
-    bobH = 0.14 + Math.sin(t * 4.2) * 0.08; // Eerie floating stalk!
+    bobH = 0.14 + Math.sin(t * 4.2) * 0.08;
   } else if (e.kind === 'bobo') {
     // Towering imperial Bear Market King stride — Phase 2 adds furious hunched menace!
     const rage = e.phase2 ? 1.0 : 0.0;
-    torsoX = (moving ? 0.16 + rage * 0.14 : 0.06 + rage * 0.08) + idleBreathe * 0.04;
+    torsoX = (moving ? 0.14 + rage * 0.14 : 0.05 + rage * 0.08) + idleBreathe * 0.04;
     torsoY = -stride * (0.28 + rage * 0.10);
     torsoZ = stride * (0.14 + rage * 0.06);
-    armLX = -stride * 0.62 - 0.28 - rage * 0.25; armLZ = 0.26 + rage * 0.12;
-    armRX =  stride * 0.62 - 0.28 - rage * 0.25; armRZ = -0.26 - rage * 0.12;
+    armLX = -stride * 0.58 + 0.18 + rage * 0.22; armLZ = 0.26 + rage * 0.12; foreLX = 0.62 + rage * 0.35;
+    armRX =  stride * 0.58 + 0.18 + rage * 0.22; armRZ = -0.26 - rage * 0.12; foreRX = 0.62 + rage * 0.35;
     headX = -0.10 - rage * 0.12;
     headZ = Math.sin(t * 1.9) * 0.06;
   } else if (e.kind === 'dark_wojak') {
     // Hyper-agile martial shadow-sprint & dash crouch!
     const dashing = (e.chargeT || 0) > 0;
-    torsoX = dashing ? 0.48 : (moving ? 0.24 : 0.08);
+    torsoX = dashing ? 0.44 : (moving ? 0.22 : 0.06);
     torsoY = -stride * 0.34;
     torsoZ = (dashing ? (e.flank || 1) * 0.22 : stride * 0.09);
-    armLX = dashing ? 0.55 : (-stride * 0.82 - 0.24); armLZ = 0.18;
-    armRX = dashing ? 0.45 : ( stride * 0.82 - 0.24); armRZ = -0.18;
-    legLX = stride * 0.82; legRX = -stride * 0.82;
+    armLX = dashing ? -0.55 : (-stride * 0.78 + 0.16); armLZ = 0.18; foreLX = dashing ? 0.85 : 0.72;
+    armRX = dashing ? -0.45 : ( stride * 0.78 + 0.16); armRZ = -0.18; foreRX = dashing ? 0.85 : 0.72;
+    legLX = stride * 0.78; legRX = -stride * 0.78;
+    shinLX = -0.18 - kneeLiftL * 0.96; shinRX = -0.18 - kneeLiftR * 0.96;
     bobH = moving ? Math.abs(Math.sin(p)) * 0.15 * walkAmp : Math.sin(t * 3.0) * 0.02;
   }
 
   // Combat State Overrides (High-Contrast Anticipation -> Snappy Follow-Through -> Stagger!)
   if (e.aiState === 'STAGGER') {
-    torsoX = -0.38; torsoY = fSide * 0.28; torsoZ = fSide * 0.16;
-    headX = -0.45; headZ = fSide * 0.22;
-    armLX = -0.75; armLZ = 0.55; armRX = -0.75; armRZ = -0.55;
-    legLX = 0.10; legRX = -0.10;
+    torsoX = -0.34; torsoY = fSide * 0.28; torsoZ = fSide * 0.16;
+    headX = -0.42; headZ = fSide * 0.22;
+    armLX = -0.45; armLZ = 0.55; armRX = -0.45; armRZ = -0.55;
+    foreLX = 0.95; foreRX = 0.95;
+    legLX = 0.12; legRX = -0.12; shinLX = -0.35; shinRX = -0.25;
   } else if (e.aiState === 'BOULDER_WINDUP') {
-    torsoX = -0.34; torsoY = 0; torsoZ = Math.sin(t * 28) * 0.04;
-    headX = -0.28;
-    armLX = -2.45; armLZ = 0.28; armRX = -2.45; armRZ = -0.28;
-    legLX = 0.22; legRX = -0.22;
+    torsoX = -0.28; torsoY = 0; torsoZ = Math.sin(t * 28) * 0.04;
+    headX = -0.24;
+    armLX = 1.15; armLZ = 0.24; armRX = 1.15; armRZ = -0.24;
+    legLX = 0.24; legRX = -0.20; shinLX = -0.42; shinRX = -0.32;
   } else if (e.aiState === 'CANDLE_WINDUP') {
-    torsoX = -0.36; torsoY = 0; torsoZ = Math.sin(t * 34) * 0.05;
-    headX = -0.30;
-    armLX = -2.20; armLZ = 0.65; armRX = -2.20; armRZ = -0.65;
-    legLX = 0.20; legRX = -0.20;
+    torsoX = -0.34; torsoY = 0; torsoZ = Math.sin(t * 34) * 0.05;
+    headX = -0.28;
+    armLX = 2.15; armLZ = 0.55; armRX = 2.15; armRZ = -0.55;
+    foreLX = 0.85; foreRX = 0.85;
+    legLX = 0.22; legRX = -0.22; shinLX = -0.36; shinRX = -0.36;
   } else if (e.aiState === 'TELEGRAPH') {
     if (e.kind === 'acolyte') {
       // High sinister staff cast!
-      torsoX = -0.18; torsoY = -0.28; headX = -0.15;
-      armLX = -0.85; armLZ = 0.42; armRX = -2.15; armRZ = -0.35;
+      torsoX = -0.16; torsoY = -0.26; headX = -0.14;
+      armLX = 0.95; armLZ = 0.42; foreLX = 0.85;
+      armRX = 1.65; armRZ = -0.28; foreRX = 0.45;
     } else if (e.kind === 'liquidator') {
       // Wide predatory scythe wind-up!
-      torsoX = -0.22; torsoY = -0.58; headY = 0.45;
-      armLX = -0.70; armLZ = 0.45; armRX = -2.35; armRZ = -0.75;
+      torsoX = -0.20; torsoY = -0.58; headY = 0.45;
+      armLX = 0.65; armLZ = 0.45; foreLX = 0.78;
+      armRX = 2.05; armRZ = -0.72; foreRX = 0.88;
     } else {
-      torsoX = -0.30; torsoY = -0.25; headX = -0.22;
-      armLX = -2.18; armLZ = 0.45; armRX = -2.18; armRZ = -0.45;
+      torsoX = -0.26; torsoY = -0.24; headX = -0.20;
+      armLX = 2.05; armLZ = 0.42; armRX = 2.05; armRZ = -0.42;
+      foreLX = 1.05; foreRX = 1.05;
     }
-    legLX = 0.16; legRX = -0.16;
+    legLX = 0.18; legRX = -0.16; shinLX = -0.30; shinRX = -0.24;
   } else if (e.aiState === 'ATTACK') {
     if (e.kind === 'liquidator') {
       // Explosive diagonal scythe cleave follow-through!
-      torsoX = 0.46; torsoY = 0.65; headY = -0.35;
-      armLX = 0.45; armLZ = 0.32; armRX = 1.18; armRZ = 0.52;
+      torsoX = 0.42; torsoY = 0.65; headY = -0.35;
+      armLX = -0.35; armLZ = 0.32; foreLX = 0.55;
+      armRX = 0.65; armRZ = 0.58; foreRX = 0.22;
+    } else if (e.ranged) {
+      // Ranged cast recoil kickback!
+      torsoX = -0.22; torsoY = 0.18; headX = -0.14;
+      armLX = 1.25; armLZ = 0.32; armRX = 1.38; armRZ = -0.32;
+      foreLX = 0.22; foreRX = 0.22;
     } else {
-      torsoX = 0.44; torsoY = 0.30; headX = 0.20;
-      armLX = 0.88; armLZ = 0.22; armRX = 1.05; armRZ = -0.22;
+      torsoX = 0.40; torsoY = 0.30; headX = 0.18;
+      armLX = 0.72; armLZ = 0.20; armRX = 0.92; armRZ = -0.20;
+      foreLX = 0.25; foreRX = 0.25;
     }
+    shinLX = -0.26; shinRX = -0.34;
   }
 
   // Layer anatomical hit-flinch recoil on top of any pose (bullets visibly snap torso & head back!)
@@ -5007,8 +5294,8 @@ function poseEnemy3D(e, dt) {
   }
   if (j.legL) j.legL.rotation.x = damp(j.legL.rotation.x, legLX, 15, safeDt);
   if (j.legR) j.legR.rotation.x = damp(j.legR.rotation.x, legRX, 15, safeDt);
-  if (j.shinL) j.shinL.rotation.x = damp(j.shinL.rotation.x, Math.max(0, -strideCos) * 0.58, 15, safeDt);
-  if (j.shinR) j.shinR.rotation.x = damp(j.shinR.rotation.x, Math.max(0,  strideCos) * 0.58, 15, safeDt);
+  if (j.shinL) j.shinL.rotation.x = damp(j.shinL.rotation.x, shinLX, 16, safeDt);
+  if (j.shinR) j.shinR.rotation.x = damp(j.shinR.rotation.x, shinRX, 16, safeDt);
   if (j.armL) {
     j.armL.rotation.x = damp(j.armL.rotation.x, armLX, blend, safeDt);
     j.armL.rotation.z = damp(j.armL.rotation.z, armLZ, 12, safeDt);
@@ -5017,6 +5304,8 @@ function poseEnemy3D(e, dt) {
     j.armR.rotation.x = damp(j.armR.rotation.x, armRX, blend, safeDt);
     j.armR.rotation.z = damp(j.armR.rotation.z, armRZ, 12, safeDt);
   }
+  if (j.foreL) j.foreL.rotation.x = damp(j.foreL.rotation.x, foreLX, blend, safeDt);
+  if (j.foreR) j.foreR.rotation.x = damp(j.foreR.rotation.x, foreRX, blend, safeDt);
   if (j.armL2) j.armL2.rotation.x = damp(j.armL2.rotation.x, stride * 0.42 - 0.2, 12, safeDt);
   if (j.armR2) j.armR2.rotation.x = damp(j.armR2.rotation.x, -stride * 0.42 - 0.2, 12, safeDt);
   e.root.rotation.z = damp(e.root.rotation.z, 0, 10, safeDt);
@@ -5178,6 +5467,9 @@ function launchOpenWorld(spawnKey = 'avenue') {
   state.wpnAirSpring.v = 0; state.wpnAirSpring.d = 0;
   state.wpnTiltSpring.v = 0; state.wpnTiltSpring.d = 0;
   state.wpnPushSpring.v = 0; state.wpnPushSpring.d = 0;
+  state.camKickSpring.v = 0; state.camKickSpring.d = 0;
+  state.camRollKickSpring.v = 0; state.camRollKickSpring.d = 0;
+  state.fovPunch = 0;
   state.lookDeltaX = 0; state.lookDeltaY = 0; state.moveBlend = 0; state.wpnEquipT = 0.24; state.nagaSlashT = 0;
   state.dashCharges = 2; state.dashRechargeT = 0; state.dashTime = 0;
   state.sliding = false; state.slideT = 0;
@@ -5825,19 +6117,20 @@ function loop(now) {
 
   const prevFov = camera.fov;
   const baseFov = IS_MOBILE ? 80 : 75;
+  state.fovPunch = damp(state.fovPunch || 0, 0, 14, dt);
   if (state.dashTime > 0) {
     state.dashTime -= dt;
     state.vx = state.dashDirX * 21.0; state.vz = state.dashDirZ * 21.0;
-    camera.fov = damp(camera.fov, baseFov + 11.5, 16, dt);
+    camera.fov = damp(camera.fov, baseFov + 11.5 + state.fovPunch, 16, dt);
   } else if (state.sliding) {
     state.slideT -= dt;
     const sSpd = 12.8 * Math.max(0.45, state.slideT / 0.44);
     state.vx = state.slideDirX * sSpd; state.vz = state.slideDirZ * sSpd;
-    camera.fov = damp(camera.fov, baseFov + 7.5, 13, dt);
+    camera.fov = damp(camera.fov, baseFov + 7.5 + state.fovPunch, 13, dt);
     if (state.slideT <= 0 || !state.onGround) state.sliding = false;
   } else {
     const spdFovBoost = Math.min(2.4, Math.hypot(state.vx, state.vz) * 0.22);
-    camera.fov = damp(camera.fov, baseFov + spdFovBoost, 10, dt);
+    camera.fov = damp(camera.fov, baseFov + spdFovBoost + state.fovPunch, 12, dt);
     const maxSpd = state.panicAura ? 7.2 : 9.6; // Snappy balanced FPS pace (fast enough to kite, slow enough for tension!)
     if (state.onGround) {
       state.vx += (inX * maxSpd - state.vx) * Math.min(1, dt * 13);
@@ -5964,12 +6257,19 @@ function loop(now) {
   const shY = Math.cos(tSec * 63.7) * tr2 * 0.22 + (Math.random() - 0.5) * state.shake;
   const shRoll = Math.sin(tSec * 49.1) * tr2 * 0.055;
 
+  const camPitchKick = Math.max(-0.04, Math.min(0.11, updateSpring(state.camKickSpring, 0, 290, 21, dt)));
+  const camRollKick = Math.max(-0.06, Math.min(0.06, updateSpring(state.camRollKickSpring, 0, 260, 20, dt)));
+
   camera.position.set(
     state.px + rx * bobX + shX,
     state.smoothPy + curEye + bobY + breathY + landBounce + shY,
     state.pz + rz * bobX
   );
-  camera.rotation.set(state.pitch, state.yaw, state.strafeTilt + stepRoll + shRoll);
+  camera.rotation.set(
+    Math.max(-1.42, Math.min(1.42, state.pitch + camPitchKick)),
+    state.yaw,
+    state.strafeTilt + stepRoll + camRollKick + shRoll
+  );
 
   animate3DWeapons(dt, moving, tSec, latVel, fwdVel);
 
@@ -6004,7 +6304,10 @@ function loop(now) {
         }
       }
     }
-    if (!e.alive) { e.animT += dt; poseEnemy3D(e, dt); return; }
+    if (!e.alive) {
+      if (e.chargeOrb) { levelGroup.remove(e.chargeOrb); e.chargeOrb = null; }
+      e.animT += dt; poseEnemy3D(e, dt); return;
+    }
 
     const dx = state.px - e.x, dz = state.pz - e.z, dist = Math.hypot(dx, dz);
     // Distance LOD: unalerted far patrolling mobs (>95m) update every 3rd frame with 3x step
@@ -6104,6 +6407,7 @@ function loop(now) {
 
     e.atkCD = Math.max(0, e.atkCD - dt);
     if (e.aiState === 'STAGGER') {
+      if (e.chargeOrb) { levelGroup.remove(e.chargeOrb); e.chargeOrb = null; }
       e.stateT -= dt;
       e.moveVx = damp(e.moveVx || 0, 0, 12, dt);
       e.moveVz = damp(e.moveVz || 0, 0, 12, dt);
@@ -6113,7 +6417,25 @@ function loop(now) {
       e.moveVx = damp(e.moveVx || 0, 0, 14, dt);
       e.moveVz = damp(e.moveVz || 0, 0, 14, dt);
       e.stateT -= dt;
+      // Glowing 3D cast-charge orb telegraph in front of ranged enemies!
+      if (e.ranged) {
+        const isCrimOrb = e.kind === 'bobo' || e.kind === 'dark_wojak' || e.boltCol === 0xff2820;
+        if (!e.chargeOrb) {
+          const orb = new THREE.Mesh(
+            CHARGE_ORB_GEO,
+            new THREE.MeshBasicMaterial({ color: isCrimOrb ? 0xff2a22 : 0xf4f0e4, wireframe: false, transparent: true, opacity: 0.92 })
+          );
+          levelGroup.add(orb);
+          e.chargeOrb = orb;
+        }
+        const fdx = -Math.sin(e.root.rotation.y), fdz = -Math.cos(e.root.rotation.y);
+        const prog = 1 - Math.max(0, e.stateT / Math.max(0.05, e.teleDur));
+        e.chargeOrb.position.set(e.x + fdx * (e.radius + 0.55), e.y + e.h * 0.62, e.z + fdz * (e.radius + 0.55));
+        e.chargeOrb.scale.setScalar((0.35 + prog * 1.15) * (e.isBoss ? 1.45 : 0.95));
+        e.chargeOrb.rotation.y += dt * 14; e.chargeOrb.rotation.x += dt * 9;
+      }
       if (e.stateT <= 0) {
+        if (e.chargeOrb) { levelGroup.remove(e.chargeOrb); e.chargeOrb = null; }
         e.aiState = 'ATTACK'; e.stateT = 0.22;
         if (e.kind === 'fud_golem') {
           spawnBossShockwave(e.x, e.y, e.z);
@@ -6133,14 +6455,19 @@ function loop(now) {
         } else if (e.ranged && sees) {
           const bSpd = e.isBoss ? 18.5 : 14.5;
           const baseAng = Math.atan2(dz, dx);
+          const isCrim = e.kind === 'bobo' || e.kind === 'dark_wojak' || e.boltCol === 0xff2820;
+          const fdx = Math.cos(baseAng), fdz = Math.sin(baseAng);
+          const sx = e.x + fdx * (e.radius + 0.4), sy = e.y + e.h * 0.58, sz = e.z + fdz * (e.radius + 0.4);
+          // Enemy firing muzzle blast + physical cast recoil kickback!
+          spawnInkBurst(sx, sy, sz, isCrim ? 0xff2a22 : 0xf4f0e4, e.isBoss ? 14 : 7, 7.5);
+          e.hitRecoil = Math.max(e.hitRecoil || 0, 0.48);
+          e.squash = 1.14; e.squashVel = -2.2;
           const shots = e.isBoss
             ? (e.phase2 ? [-0.42, -0.28, -0.14, 0, 0.14, 0.28, 0.42] : [-0.32, -0.16, 0, 0.16, 0.32])
             : (e.kind === 'acolyte' ? [-0.11, 0.11] : [0]);
           shots.forEach((off) => {
             const a = baseAng + off;
-            const isCrim = e.kind === 'bobo' || e.kind === 'dark_wojak' || e.boltCol === 0xff2820;
             const bm = createComicProjectileMesh(isCrim, e.isBoss);
-            const sx = e.x, sy = e.y + e.h * 0.56, sz = e.z;
             const vx = Math.cos(a) * bSpd;
             const vy = ((state.py + 1.1) - sy) / Math.max(3, dist) * bSpd;
             const vz = Math.sin(a) * bSpd;
@@ -6715,6 +7042,21 @@ function updateParticlesAndShells(dt) {
       state.trails.splice(i, 1);
     }
   }
+  // Animate rising muzzle smoke puffs & expanding comic ink shock-rings!
+  for (let i = state.muzzleSmokes.length - 1; i >= 0; i--) {
+    const ms = state.muzzleSmokes[i];
+    ms.life -= dt;
+    ms.mesh.position.x += ms.vx * dt;
+    ms.mesh.position.y += ms.vy * dt;
+    ms.mesh.position.z += ms.vz * dt;
+    ms.mesh.scale.addScalar(ms.grow * dt);
+    ms.mat.opacity = Math.max(0, (ms.life / ms.maxLife) * 0.65);
+    if (ms.life <= 0) {
+      levelGroup.remove(ms.mesh);
+      ms.mat.dispose();
+      state.muzzleSmokes.splice(i, 1);
+    }
+  }
   for (let i = state.lightningArcs.length - 1; i >= 0; i--) {
     const la = state.lightningArcs[i];
     la.life -= dt;
@@ -6739,7 +7081,7 @@ function updateParticlesAndShells(dt) {
 Promise.all(
   ASSET_LIST.map(([key, url]) =>
     new Promise((resolve, reject) => {
-      gltfLoader.load(url, (gltf) => { MODELS[key] = gltf.scene; resolve(); }, undefined, reject);
+      gltfLoader.load(url, (gltf) => { articulateHumanoidRig(gltf.scene, key); MODELS[key] = gltf.scene; resolve(); }, undefined, reject);
     })
   )
 ).then(() => {
