@@ -6,9 +6,6 @@
    ========================================================================== */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { InkMenuTransition } from './inkMenu.js?v=12';
 import { ComicEscMenu } from './comicEscMenu.js?v=12';
 import { ComicDialogueRenderer } from './comicDialogue.js?v=24';
@@ -17,6 +14,19 @@ import {
   ATK_SMASH, ATK_SCYTHE, ATK_CAST,
   evalWeaponTrack, WPN_REV_FIRE, WPN_REV_RELOAD, WPN_NAGA_COMBO
 } from './animEngine.js?v=40';
+import {
+  createNoirCityMaterials,
+  upgradeGlbToNoirPbr,
+  patchNoirPbrShader
+} from './engine/pbrMaterials.js?v=46';
+import {
+  buildNoirNightPMREM,
+  createNoirPostPipeline,
+  createVolumetricFlashlightBeam,
+  StreetlampLightPool,
+  updateFollowShadowCamera
+} from './engine/renderPipeline.js?v=46';
+import { DiscreteFrameSequence } from './engine/perFrameAnimator.js?v=46';
 
 const EYE_H = 2.15;
 const WORLD_HALF = 134;
@@ -172,264 +182,44 @@ const pauseScreen = document.getElementById('pauseScreen');
 const endScreen = document.getElementById('endScreen');
 
 // =========================================================================
-// GUSTAVE DORÉ x SIN CITY 3D GRAPHIC NOVEL POST-SHADER (v41)
-// True Depth + View-Space Normal Sobel Edge Detection (zero snow-noise speckles!),
-// Hand-Drawn 3-Channel Tonal Art Map (TAM) Woodcut Cross-Hatching,
-// Depth-Banded Chiaroscuro Gothic Mist & Selective Sin City Color Pop!
+// DARK ATMOSPHERIC PBR RENDERER · PMREM NIGHT HDRI · N8AO · BLOOM · AGX · SMAA
+// (Zero flat parchment! Zero screen-space swimming crosshatch! True 3D depth!)
 // =========================================================================
-function makeWoodcutHatchAtlas() {
-  const S = 512;
-  const c = document.createElement('canvas'); c.width = S; c.height = S;
-  const g = c.getContext('2d');
-  // Base pure white (1.0 = paper, 0.0 = ink stroke) encoded per channel:
-  // R = fine diagonal Doré strokes | G = dense cross-hatch | B = heavy woodcut shadow grid
-  const drawLayer = (mode) => {
-    const lc = document.createElement('canvas'); lc.width = S; lc.height = S;
-    const lg = lc.getContext('2d');
-    lg.fillStyle = '#ffffff'; lg.fillRect(0, 0, S, S);
-    lg.strokeStyle = '#000000'; lg.lineCap = 'round';
-    const strokeSet = (angle, step, width, wobbleAmp, density) => {
-      lg.save();
-      lg.translate(S / 2, S / 2); lg.rotate(angle); lg.translate(-S / 2, -S / 2);
-      lg.lineWidth = width;
-      for (let y = -S; y <= S * 2; y += step) {
-        lg.beginPath();
-        let started = false;
-        for (let x = -S; x <= S * 2; x += 24) {
-          const jitter = Math.sin(x * 0.045 + y * 0.13) * wobbleAmp;
-          const skip = Math.sin(x * 0.09 + y * 0.37) > density;
-          if (skip) { started = false; continue; }
-          if (!started) { lg.moveTo(x, y + jitter); started = true; }
-          else lg.lineTo(x, y + jitter);
-        }
-        lg.stroke();
-      }
-      lg.restore();
-    };
-    if (mode === 0) {
-      strokeSet(Math.PI * 0.24, 11, 1.55, 1.4, 0.88);
-    } else if (mode === 1) {
-      strokeSet(Math.PI * 0.24, 9.5, 1.65, 1.5, 0.94);
-      strokeSet(-Math.PI * 0.24, 10.5, 1.50, 1.4, 0.86);
-    } else {
-      strokeSet(Math.PI * 0.24, 8.0, 1.85, 1.6, 0.98);
-      strokeSet(-Math.PI * 0.24, 8.5, 1.75, 1.5, 0.96);
-      strokeSet(0.04, 9.0, 1.60, 1.3, 0.85);
-    }
-    return lg.getImageData(0, 0, S, S).data;
-  };
-  const dR = drawLayer(0), dG = drawLayer(1), dB = drawLayer(2);
-  const out = g.createImageData(S, S);
-  for (let i = 0; i < out.data.length; i += 4) {
-    out.data[i]     = dR[i];
-    out.data[i + 1] = dG[i];
-    out.data[i + 2] = dB[i];
-    out.data[i + 3] = 255;
-  }
-  g.putImageData(out, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = true;
-  return tex;
-}
-const WOODCUT_HATCH_TEX = makeWoodcutHatchAtlas();
-
-const LovecraftComicInkShader = {
-  uniforms: {
-    tDiffuse: { value: null },
-    tNormal: { value: null },
-    tDepth: { value: null },
-    tHatch: { value: WOODCUT_HATCH_TEX },
-    uRes: { value: new THREE.Vector2(1440, 900) },
-    uCamNear: { value: 0.12 },
-    uCamFar: { value: 275.0 },
-    uTime: { value: 0.0 },
-    uRealmMode: { value: 0.0 }, // 0 = Doré ink monochrome, +1 = Bobo Blood Red, -1 = Pepe Emerald, -2 = Dawn!
-    uChroma: { value: 0.0 },
-    uShock: { value: 0.0 }
-  },
-  vertexShader: `
-    varying vec2 vUv;
-    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-  `,
-  fragmentShader: `
-    precision highp float;
-    uniform sampler2D tDiffuse;
-    uniform sampler2D tNormal;
-    uniform sampler2D tDepth;
-    uniform sampler2D tHatch;
-    uniform vec2 uRes;
-    uniform float uCamNear;
-    uniform float uCamFar;
-    uniform float uTime;
-    uniform float uRealmMode;
-    uniform float uChroma;
-    uniform float uShock;
-    varying vec2 vUv;
-
-    float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-    vec3 toSRGB(vec3 c) { return pow(max(c, 0.0), vec3(1.0 / 2.2)); }
-
-    float linDepth(float zBuf) {
-      float zNdc = zBuf * 2.0 - 1.0;
-      return (2.0 * uCamNear * uCamFar) / max(0.0001, (uCamFar + uCamNear - zNdc * (uCamFar - uCamNear)));
-    }
-
-    float hash21(vec2 p) {
-      p = fract(p * vec2(123.34, 456.21));
-      p += dot(p, p + 45.32);
-      return fract(p.x * p.y);
-    }
-
-    void main() {
-      float boilT = floor(uTime * 7.0);
-      vec2 px = vUv * uRes;
-      vec2 tx = 1.0 / uRes;
-
-      vec2 uv = vUv;
-      if (uShock > 0.002) {
-        vec2 sc = uv - 0.5;
-        float sd = length(sc);
-        float wave = sin(sd * 26.0 - uTime * 16.0) * exp(-sd * 3.0) * uShock * 0.032;
-        uv = clamp(uv + normalize(sc + vec2(0.0001)) * wave, 0.0, 1.0);
-      }
-
-      vec3 raw = toSRGB(texture2D(tDiffuse, uv).rgb);
-      if (uChroma > 0.002) {
-        vec2 caOff = (uv - 0.5) * uChroma * 0.035 + vec2(uChroma * 0.008, 0.0);
-        float cR = toSRGB(texture2D(tDiffuse, clamp(uv + caOff, 0.0, 1.0)).rgb).r;
-        float cB = toSRGB(texture2D(tDiffuse, clamp(uv - caOff, 0.0, 1.0)).rgb).b;
-        raw = vec3(cR, raw.g, cB);
-      }
-      float y = luma(raw);
-
-      // 1. ULTRA-FAST 3-TAP DEPTH + NORMAL EDGE KERNEL (HALF THE TEXTURE FETCHES, ZERO SNOW SPECKLES!)
-      float rawD = texture2D(tDepth, uv).r;
-      float dC = linDepth(rawD);
-      float isSky = step(0.9988, rawD);
-
-      float distW = mix(1.45, 0.85, smoothstep(6.0, 80.0, dC));
-      // Ultra-cheap analytic dip-pen wobble (zero per-pixel fbm2 loops!)
-      float wobble = sin(px.x * 0.055 + px.y * 0.037) * cos(px.y * 0.049 - px.x * 0.031);
-      vec2 ox = vec2(tx.x * distW, 0.0);
-      vec2 oy = vec2(0.0, tx.y * distW);
-
-      float dR = linDepth(texture2D(tDepth, uv + ox).r);
-      float dT = linDepth(texture2D(tDepth, uv + oy).r);
-      float dGrad = (abs(dR - dC) + abs(dT - dC)) / max(0.85, dC * 0.15);
-      float depthEdge = smoothstep(0.28, 0.72, dGrad);
-
-      vec3 nC = texture2D(tNormal, uv).rgb * 2.0 - 1.0;
-      vec3 nR = texture2D(tNormal, uv + ox).rgb * 2.0 - 1.0;
-      vec3 nT = texture2D(tNormal, uv + oy).rgb * 2.0 - 1.0;
-      float nGrad = length(nR - nC) + length(nT - nC);
-      float normalEdge = smoothstep(0.46, 0.96, nGrad) * (1.0 - smoothstep(52.0, 118.0, dC));
-
-      float inkEdge = max(depthEdge, normalEdge * 0.90) * (1.0 - isSky * 0.94);
-
-      // 2. GUSTAVE DORÉ WOODCUT TONAL ART MAP (TAM) ENGRAVING SHADING (1 TEXTURE FETCH!)
-      float fineGrain = hash21(floor(px * 0.5) + boilT * 1.3) - 0.5;
-      float distressedY = clamp(y * 1.15 + 0.03 + wobble * 0.025, 0.0, 1.0);
-      float tone = pow(smoothstep(0.015, 0.95, distressedY), 0.90);
-
-      float hatchScale = mix(0.0029, 0.0038, smoothstep(8.0, 90.0, dC));
-      vec3 tam = texture2D(tHatch, px * hatchScale + vec2(wobble * 0.008)).rgb;
-
-      float worldMask = 1.0 - isSky;
-      float w1 = (1.0 - smoothstep(0.38, 0.72, tone)) * worldMask;
-      float w2 = (1.0 - smoothstep(0.18, 0.44, tone)) * worldMask;
-      float w3 = (1.0 - smoothstep(0.06, 0.22, tone)) * worldMask;
-      float blackPool = (1.0 - smoothstep(0.015, 0.08, tone + wobble * 0.02)) * worldMask;
-
-      float finalVal = tone;
-      finalVal = mix(finalVal, finalVal * mix(1.0, tam.r, 0.50), w1);
-      finalVal = mix(finalVal, finalVal * mix(1.0, tam.g, 0.66), w2);
-      finalVal = mix(finalVal, finalVal * mix(1.0, tam.b, 0.78), w3);
-      finalVal = mix(finalVal, 0.0, clamp(blackPool * 0.86, 0.0, 1.0));
-
-      // 3. DEPTH-BANDED CHIAROSCURO GOTHIC MIST + CRISP INK OUTLINES
-      float midMist = smoothstep(38.0, 130.0, dC) * worldMask;
-      finalVal = mix(finalVal, mix(0.14, 0.34, finalVal), midMist * 0.40);
-      finalVal = mix(finalVal, 0.0, clamp(inkEdge * 0.92, 0.0, 1.0));
-      finalVal = clamp(finalVal + fineGrain * 0.028, 0.0, 1.0);
-
-      // Cheap organic ink comic-panel edge vignette (zero fbm2!)
-      vec2 vc = vUv - 0.5;
-      float edgeMask = smoothstep(0.56, 0.86, length(vc) + wobble * 0.035);
-      finalVal *= (1.0 - edgeMask * 0.44);
-
-      // 4. WARM VINTAGE DORÉ PARCHMENT PALETTE + SIN CITY SELECTIVE COLOR ACCENTS!
-      vec3 monoCol = mix(vec3(0.01, 0.01, 0.012), vec3(0.935, 0.912, 0.860), finalVal);
-      vec3 redCol  = mix(vec3(0.03, 0.0, 0.0), vec3(0.96, 0.22, 0.18), pow(finalVal, 0.85));
-      vec3 grnCol  = mix(vec3(0.0, 0.03, 0.01), vec3(0.32, 0.92, 0.52), pow(finalVal, 0.88));
-      vec3 dawnCol = mix(vec3(0.16, 0.18, 0.14), vec3(1.0, 0.96, 0.82), pow(clamp(finalVal * 1.15 + 0.08, 0.0, 1.0), 0.78));
-      vec3 outCol  = monoCol;
-      if (uRealmMode > 0.01) outCol = mix(monoCol, redCol, clamp(uRealmMode, 0.0, 1.0) * 0.78);
-      else if (uRealmMode < -1.01) outCol = mix(grnCol, dawnCol, clamp(-uRealmMode - 1.0, 0.0, 1.0));
-      else if (uRealmMode < -0.01) outCol = mix(monoCol, grnCol, clamp(-uRealmMode, 0.0, 1.0) * 0.68);
-      if (uChroma > 0.01) {
-        outCol.r = min(1.0, outCol.r + uChroma * 0.26 * (raw.r - y + 0.35));
-        outCol.g = min(1.0, outCol.g + uChroma * 0.18 * (raw.g - y + 0.25));
-      }
-
-      // Vivid Sin City Selective Color Pop (Bobo/Dark Wojak Crimson, Pepe/Naga Emerald, 2027/Sisyphus Gold!)
-      float greenPop = smoothstep(0.12, 0.32, raw.g - max(raw.r, raw.b));
-      float redPop   = smoothstep(0.14, 0.36, raw.r - max(raw.g, raw.b));
-      float goldPop  = smoothstep(0.20, 0.44, min(raw.r, raw.g) - raw.b);
-      outCol = mix(outCol, vec3(0.14, 0.98, 0.46) * max(0.42, finalVal), greenPop * 0.94);
-      outCol = mix(outCol, vec3(0.99, 0.18, 0.16) * max(0.42, finalVal), redPop * 0.94);
-      outCol = mix(outCol, vec3(1.00, 0.82, 0.24) * max(0.48, finalVal), goldPop * 0.94);
-      gl_FragColor = vec4(outCol, 1.0);
-    }
-  `
-};
-
-// =========================================================================
-// THREE.JS RENDERER (OPTIMIZED PIXEL RATIO + SHADOW BUDGET), CAMERA & WEAPON RIG
-// =========================================================================
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(IS_MOBILE ? Math.min(window.devicePixelRatio || 1, 0.85) : Math.min(window.devicePixelRatio || 1, 1.0)); // Native 1.0x crisp comic ink (36% fewer shaded pixels than 1.25x!)
+const renderer = new THREE.WebGLRenderer({
+  antialias: false, // SMAAEffect handles anti-aliasing cleanly without breaking N8AO depth!
+  stencil: false,
+  depth: true,
+  powerPreference: 'high-performance'
+});
+renderer.setPixelRatio(IS_MOBILE ? Math.min(window.devicePixelRatio || 1, 0.9) : Math.min(window.devicePixelRatio || 1, 1.25));
 renderer.setSize(viewport.clientWidth, viewport.clientHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.autoUpdate = false; // ZERO double-shadow-rendering! Updated cleanly at 15Hz ONLY on main pass!
+renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.NoToneMapping;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.NoToneMapping; // Handled in HDR by ToneMappingEffect(AGX)!
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 viewport.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x131311, IS_MOBILE ? 0.0062 : 0.0052);
+scene.background = new THREE.Color(0x06080f);
+scene.fog = new THREE.FogExp2(0x090c14, IS_MOBILE ? 0.0080 : 0.0064);
+
+// Procedural Moonlit Gothic Night HDRI (gives wet asphalt, puddles, metal & stone real 3D specular life!)
+scene.environment = buildNoirNightPMREM(renderer);
+scene.environmentIntensity = 0.72;
 
 const camera = new THREE.PerspectiveCamera(IS_MOBILE ? 80 : 75, viewport.clientWidth / Math.max(1, viewport.clientHeight), 0.12, IS_MOBILE ? 245 : 275);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-const inkPass = new ShaderPass(LovecraftComicInkShader);
-inkPass.uniforms.uRes.value.set(viewport.clientWidth, viewport.clientHeight);
-inkPass.uniforms.uCamNear.value = camera.near;
-inkPass.uniforms.uCamFar.value = camera.far;
-composer.addPass(inkPass);
-
-// Half-Resolution Depth + Normal G-Buffer (70% less fillrate, identical crisp ink outlines!)
-const gbufScale = IS_MOBILE ? 0.45 : 0.55;
-const normalDepthRT = new THREE.WebGLRenderTarget(
-  Math.max(2, Math.floor(viewport.clientWidth * gbufScale)),
-  Math.max(2, Math.floor(viewport.clientHeight * gbufScale)),
-  { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat }
-);
-normalDepthRT.depthTexture = new THREE.DepthTexture();
-normalDepthRT.depthTexture.type = THREE.UnsignedIntType;
-const normalOverrideMat = new THREE.MeshNormalMaterial({ side: THREE.FrontSide });
-inkPass.uniforms.tNormal.value = normalDepthRT.texture;
-inkPass.uniforms.tDepth.value = normalDepthRT.depthTexture;
+const postPipe = createNoirPostPipeline(renderer, scene, camera, viewport, IS_MOBILE);
+const composer = postPipe.composer;
+const inkPass = { uniforms: postPipe.uniforms };
 
 let _renderFrameIdx = 0;
 let _avgFrameMs = 16.6;
-let _curDynScale = IS_MOBILE ? 0.85 : 1.0;
+let _curDynScale = IS_MOBILE ? 0.9 : Math.min(window.devicePixelRatio || 1, 1.25);
 let _dynScaleCD = 0;
 let _lastFrameNow = performance.now();
 
@@ -440,63 +230,37 @@ function renderComicFrame() {
   _avgFrameMs = _avgFrameMs * 0.92 + fMs * 0.08;
   _renderFrameIdx = (_renderFrameIdx + 1) & 1023;
 
-  // Automatic smooth dynamic resolution guard: guarantees smooth ~60 FPS on integrated laptops & phones!
+  // Automatic smooth dynamic resolution guard: locks ~60 FPS across laptops & phones!
   if (_dynScaleCD > 0) _dynScaleCD--;
   else if (_renderFrameIdx > 45) {
-    const maxScale = IS_MOBILE ? 0.85 : 1.0;
-    const minScale = IS_MOBILE ? 0.60 : 0.72;
+    const maxScale = IS_MOBILE ? 0.9 : Math.min(window.devicePixelRatio || 1, 1.25);
+    const minScale = IS_MOBILE ? 0.62 : 0.78;
     if (_avgFrameMs > 22.5 && _curDynScale > minScale) {
       _curDynScale = Math.max(minScale, +(_curDynScale - 0.08).toFixed(2));
       renderer.setPixelRatio(_curDynScale);
       const w = viewport.clientWidth || window.innerWidth;
       const h = Math.max(1, viewport.clientHeight || window.innerHeight);
-      composer.setSize(w, h);
+      postPipe.setSize(w, h);
       _dynScaleCD = 90;
-    } else if (_avgFrameMs < 13.5 && _curDynScale < maxScale) {
+    } else if (_avgFrameMs < 13.0 && _curDynScale < maxScale) {
       _curDynScale = Math.min(maxScale, +(_curDynScale + 0.06).toFixed(2));
       renderer.setPixelRatio(_curDynScale);
       const w = viewport.clientWidth || window.innerWidth;
       const h = Math.max(1, viewport.clientHeight || window.innerHeight);
-      composer.setSize(w, h);
+      postPipe.setSize(w, h);
       _dynScaleCD = 120;
     }
   }
 
-  // 1. Half-res G-Buffer pass with shadows OFF (eliminates redundant 2nd shadow pass!)
-  const skyVis = state.skyDome ? state.skyDome.visible : false;
-  const dustVis = worldDust.visible;
-  const snowVis = state.snow ? state.snow.visible : false;
-  const muzVis = muzzleGroup.visible;
-  if (state.skyDome) state.skyDome.visible = false;
-  worldDust.visible = false;
-  if (state.snow) state.snow.visible = false;
-  muzzleGroup.visible = false;
-  if (state.volCones) for (let i = 0; i < state.volCones.length; i++) state.volCones[i].visible = false;
-
-  const prevOv = scene.overrideMaterial;
-  const prevBg = scene.background;
-  scene.overrideMaterial = normalOverrideMat;
-  scene.background = null;
-  renderer.shadowMap.enabled = false;
-  renderer.setRenderTarget(normalDepthRT);
-  renderer.clear();
-  renderer.render(scene, camera);
-  renderer.setRenderTarget(null);
-  scene.overrideMaterial = prevOv;
-  scene.background = prevBg;
-  renderer.shadowMap.enabled = true;
-
   if (state.skyDome) {
     state.skyDome.position.set(camera.position.x, 0, camera.position.z);
-    state.skyDome.visible = skyVis;
   }
-  worldDust.visible = dustVis;
-  if (state.snow) state.snow.visible = snowVis;
-  muzzleGroup.visible = muzVis;
-  if (state.volCones) for (let i = 0; i < state.volCones.length; i++) state.volCones[i].visible = true;
 
-  // 2. Refresh stationary directional shadow map at 15Hz (every 4th frame = -83% shadow GPU cost!)
-  if ((_renderFrameIdx & 3) === 0) renderer.shadowMap.needsUpdate = true;
+  // Player-following texel-snapped directional shadow frustum refreshed every 3 frames (10x sharper shadows!)
+  if ((_renderFrameIdx % 3) === 0) {
+    updateFollowShadowCamera(dirLight, state.px, state.py, state.pz, 48);
+    renderer.shadowMap.needsUpdate = true;
+  }
 
   composer.render();
 }
@@ -505,7 +269,9 @@ window.__perf = () => ({
   frameMs: +_avgFrameMs.toFixed(1),
   dynScale: _curDynScale,
   calls: renderer.info.render.calls,
-  triangles: renderer.info.render.triangles
+  triangles: renderer.info.render.triangles,
+  pbr: true,
+  n8ao: Boolean(postPipe.n8aoPass)
 });
 
 const weaponRig = new THREE.Group();
@@ -572,21 +338,23 @@ function makeFlashlightGoboTex() {
   return t;
 }
 
-// Fixed Physical Handheld Flashlight: mounted forward of weapon rig, zero self-shadowing, clean bias!
-const flashlight = new THREE.SpotLight(0xeee8d6, 7.2, 78, 0.54, 0.48, 0.65);
+// Fixed Physical Handheld Flashlight + Volumetric Dust Beam (Darkwood lens cookie + crisp PBR shadows!)
+const flashlight = new THREE.SpotLight(0xedf4ff, 18.0, 82, 0.56, 0.52, 1.35);
 flashlight.position.set(0.14, -0.10, -0.26);
 flashlight.map = makeFlashlightGoboTex();
-flashlight.castShadow = !IS_MOBILE; // Saves full 2nd shadow pass on mobile GPUs while keeping full 3D beam lighting!
-flashlight.shadow.mapSize.set(512, 512);
-flashlight.shadow.camera.near = 0.5;
-flashlight.shadow.camera.far = 74;
-flashlight.shadow.bias = -0.0006;
-flashlight.shadow.normalBias = 0.05;
+flashlight.castShadow = !IS_MOBILE;
+flashlight.shadow.mapSize.set(1024, 1024);
+flashlight.shadow.camera.near = 0.45;
+flashlight.shadow.camera.far = 76;
+flashlight.shadow.bias = -0.0005;
+flashlight.shadow.normalBias = 0.04;
 const flashTarget = new THREE.Object3D();
 flashTarget.position.set(0.0, -0.06, -24);
 camera.add(flashlight);
 camera.add(flashTarget);
 flashlight.target = flashTarget;
+const volFlashBeam = createVolumetricFlashlightBeam();
+camera.add(volFlashBeam);
 const _flashWorldPos = new THREE.Vector3();
 const _flashWorldDir = new THREE.Vector3();
 
@@ -674,144 +442,42 @@ function createWorldDustSystem() {
 const worldDust = createWorldDustSystem();
 scene.add(worldDust);
 
-// Readable Oppressive Lighting Balance (Recovers dark architecture & midtones, keeps deep ink shadows!)
-const ambLight = new THREE.AmbientLight(0xd8d3c5, 0.62);
+// Dark Atmospheric Horror-Noir Lighting Hierarchy (Low flat ambient + Crisp Moonlit Key + Pooled Sodium Streetlamps!)
+const ambLight = new THREE.AmbientLight(0x1f2a3e, 0.24);
 scene.add(ambLight);
-const hemiLight = new THREE.HemisphereLight(0xe6e1d3, 0x1b1a18, 0.50);
+const hemiLight = new THREE.HemisphereLight(0x52698f, 0x0a0b10, 0.38);
 scene.add(hemiLight);
-const dirLight = new THREE.DirectionalLight(0xf2ede0, 1.55);
-dirLight.position.set(48, 86, 44);
+const dirLight = new THREE.DirectionalLight(0xcfe0ff, 2.05);
+dirLight.position.set(42, 76, 38);
 dirLight.castShadow = true;
-dirLight.shadow.mapSize.set(IS_MOBILE ? 512 : 768, IS_MOBILE ? 512 : 768); // Crisp 512px mobile / 768px desktop shadows (-44% shadow texels!)
-dirLight.shadow.bias = -0.0005;
-dirLight.shadow.camera.left = -142; dirLight.shadow.camera.right = 142;
-dirLight.shadow.camera.top = 142; dirLight.shadow.camera.bottom = -142;
-dirLight.shadow.camera.near = 5; dirLight.shadow.camera.far = 320;
+dirLight.shadow.mapSize.set(IS_MOBILE ? 768 : 1024, IS_MOBILE ? 768 : 1024);
+dirLight.shadow.bias = -0.0004;
+dirLight.shadow.normalBias = 0.04;
+dirLight.shadow.camera.left = -48; dirLight.shadow.camera.right = 48;
+dirLight.shadow.camera.top = 48; dirLight.shadow.camera.bottom = -48;
+dirLight.shadow.camera.near = 8; dirLight.shadow.camera.far = 195;
 scene.add(dirLight);
-const rimLight = new THREE.DirectionalLight(0xdcd7c9, 0.72);
-rimLight.position.set(-48, 40, -54);
+scene.add(dirLight.target);
+const rimLight = new THREE.DirectionalLight(0x6b84aa, 0.58);
+rimLight.position.set(-48, 38, -54);
 scene.add(rimLight);
+const streetlampPool = new StreetlampLightPool(scene, IS_MOBILE ? 3 : 5);
 
 function handleViewportResize() {
   const w = viewport.clientWidth || window.innerWidth;
   const h = Math.max(1, viewport.clientHeight || window.innerHeight);
   camera.aspect = w / h; camera.updateProjectionMatrix();
-  renderer.setSize(w, h); composer.setSize(w, h);
-  normalDepthRT.setSize(Math.max(2, Math.floor(w * gbufScale)), Math.max(2, Math.floor(h * gbufScale)));
-  inkPass.uniforms.uRes.value.set(w, h);
+  renderer.setSize(w, h);
+  postPipe.setSize(w, h);
 }
 window.addEventListener('resize', handleViewportResize);
 window.addEventListener('orientationchange', () => setTimeout(handleViewportResize, 180));
 
 // =========================================================================
-// LOVECRAFTIAN HARSH 4-BAND INK TOON + ROUGH WOBBLED INK-BLEED OUTLINES
+// DARK ATMOSPHERIC PBR GLB UPGRADER (ZERO FLAT TOON / ZERO CARDBOARD OUTLINES!)
 // =========================================================================
-function make4BandToonGradient() {
-  // Harsh chiaroscuro horror comic steps: Pitch Black -> Soot Ink -> Weathered Ash -> Dirty White!
-  const data = new Uint8Array([0, 0, 0, 255, 36, 35, 32, 255, 142, 138, 130, 255, 240, 236, 226, 255]);
-  const tex = new THREE.DataTexture(data, 4, 1, THREE.RGBAFormat);
-  tex.minFilter = THREE.NearestFilter; tex.magFilter = THREE.NearestFilter; tex.needsUpdate = true;
-  return tex;
-}
-const TOON_GRADIENT = make4BandToonGradient();
-
-// Distressed hand-inked surface texture applied to untextured 3D geometry so NOTHING looks plastic!
-function makeDistressedInkSurfaceTex() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
-  const g = c.getContext('2d');
-  g.fillStyle = '#dcd8cc'; g.fillRect(0, 0, 256, 256);
-  // Rough scratchboard cross-hatching & paper grain baked directly into surface albedo!
-  for (let i = 0; i < 620; i++) {
-    const x = (i * 53) % 256, y = (i * 97) % 256;
-    g.fillStyle = i % 3 === 0 ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.18)';
-    g.fillRect(x, y, 2 + (i % 2), 2);
-  }
-  g.strokeStyle = 'rgba(0,0,0,0.28)'; g.lineWidth = 1.4;
-  for (let s = 0; s < 140; s++) {
-    const x = (s * 71) % 256, y = (s * 113) % 256;
-    const len = 10 + (s % 18);
-    g.beginPath(); g.moveTo(x, y); g.lineTo(x + (s % 2 ? len : -len), y + len * 0.85); g.stroke();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 2); t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-const DISTRESSED_INK_MAP = makeDistressedInkSurfaceTex();
-
-// Cached World-Space Wobbled Pure #000000 Hand-Inked Outline Shader (ZERO duplicate WebGL shader compiles!)
-const outlineMatCache = new Map();
-function makeOutlineMat(thickness = 0.024) {
-  const key = Math.round(thickness * 1000);
-  if (outlineMatCache.has(key)) return outlineMatCache.get(key);
-  const m = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    uniforms: { uThick: { value: thickness } },
-    vertexShader: `
-      uniform float uThick;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        float wobble = 0.68 + 0.72 * (0.5 + 0.5 * sin(wp.x * 7.3 + wp.y * 11.1 + wp.z * 5.7) * cos(wp.y * 4.9 - wp.z * 8.3));
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position + normal * (uThick * wobble), 1.0);
-      }
-    `,
-    fragmentShader: `void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }`
-  });
-  outlineMatCache.set(key, m);
-  return m;
-}
-
-function applySpiderVerseToonAndOutline(root, outlineThick = 0.024, castsShadow = true, rimBoost = false) {
-  const outlineMat = outlineThick > 0 ? makeOutlineMat(outlineThick) : null;
-  const toAdd = [];
-  root.traverse((o) => {
-    if (!o.isMesh || o.userData.isOutline || o.name === 'MemePlate' || o.name === 'ShieldPlate' || o.name === 'BossWojakHead') return;
-    o.castShadow = castsShadow; o.receiveShadow = true;
-    const old = o.material;
-    if (old && old.isMeshStandardMaterial) {
-      const isEmissive = old.emissiveIntensity > 0.45 && (old.emissive.r + old.emissive.g + old.emissive.b) > 0.1;
-      const nm = o.name || '';
-      const isAccentPart = /Eyes|PanicCore|VenomVein|HeartEmblem|BoulderGlow|HeadGlow|StaffCandle|ScytheBlade/i.test(nm);
-      if (isEmissive || isAccentPart) {
-        // Sin City Selective Color Accent Preservation: Crimson (Bobo/Golem/Liquidator), Emerald (Pepe/Naga), Gold (Sisyphus/2027)!
-        const ec = isEmissive ? old.emissive : (old.color || new THREE.Color(0xebe6d8));
-        let colHex = 0xf4efe2;
-        if (/VenomVein|HeartEmblem/i.test(nm) || (ec.g > ec.r + 0.12 && ec.g > ec.b + 0.08)) colHex = 0x26f568;
-        else if (/PanicCore|HeadEyes|HeadGlow|ScytheBlade|StaffCandle/i.test(nm) || (ec.r > ec.g + 0.15 && ec.r > ec.b + 0.12)) colHex = 0xff2620;
-        else if (/BoulderGlow/i.test(nm) || (ec.r > 0.55 && ec.g > 0.42 && ec.b < 0.32)) colHex = 0xf8ca36;
-        o.material = new THREE.MeshBasicMaterial({ color: colHex });
-      } else {
-        // Strict distressed Gustave Doré monochrome matte ink with scratchboard surface grain!
-        const c = old.color ? old.color.clone() : new THREE.Color(0xc8c4b8);
-        const lum = Math.min(1, Math.max(0.08, c.r * 0.30 + c.g * 0.59 + c.b * 0.11));
-        const mono = new THREE.Color(lum, lum * 0.985, lum * 0.95);
-        const tMat = new THREE.MeshToonMaterial({
-          color: mono,
-          map: old.map || DISTRESSED_INK_MAP,
-          gradientMap: TOON_GRADIENT
-        });
-        if (rimBoost) {
-          // MadWorld / Sin City White Comic Fresnel Rim-Light: makes characters POP against pitch-black alleys!
-          tMat.onBeforeCompile = (shader) => {
-            shader.fragmentShader = shader.fragmentShader.replace(
-              '#include <dithering_fragment>',
-              `float nDotV = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0);
-               float comicRim = smoothstep(0.46, 0.78, pow(1.0 - nDotV, 2.35));
-               gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.95, 0.93, 0.87), comicRim * 0.68);
-               #include <dithering_fragment>`
-            );
-          };
-          tMat.customProgramCacheKey = () => 'nynm_madworld_rim_v41';
-        }
-        o.material = tMat;
-      }
-    }
-    if (outlineMat && o.geometry) {
-      const ol = new THREE.Mesh(o.geometry, outlineMat);
-      ol.userData.isOutline = true; ol.castShadow = false; ol.receiveShadow = false;
-      toAdd.push([o, ol]);
-    }
-  });
-  toAdd.forEach(([parent, ol]) => parent.add(ol));
+function applySpiderVerseToonAndOutline(root, _outlineThick = 0, castsShadow = true, rimBoost = false, isShotgun = false) {
+  upgradeGlbToNoirPbr(root, { castsShadow, rimBoost, isShotgun });
 }
 
 // =========================================================================
@@ -1443,7 +1109,8 @@ const MERGED_STATIC_PROP_PARTS = new Map();
 function getMergedStaticPropParts(key) {
   if (MERGED_STATIC_PROP_PARTS.has(key)) return MERGED_STATIC_PROP_PARTS.get(key);
   const proto = MODELS[key].clone(true);
-  applySpiderVerseToonAndOutline(proto, 0, false, false);
+  proto.traverse((o) => { if (o.isMesh && o.material) o.material = o.material.clone(); });
+  upgradeGlbToNoirPbr(proto, { castsShadow: false, rimBoost: false });
   proto.updateMatrixWorld(true);
 
   const buckets = new Map(); // matSignature -> { mat, geos: [] }
@@ -1452,8 +1119,12 @@ function getMergedStaticPropParts(key) {
     const mat = o.material;
     const colHex = (mat && mat.color) ? (mat.color.getHex() & 0xe0e0e0) : 0xc0c0c0;
     const isBasic = mat && mat.isMeshBasicMaterial ? 1 : 0;
+    const em = (mat && mat.emissiveIntensity > 0.5) ? 1 : 0;
     const mapId = (mat && mat.map) ? mat.map.uuid : 'none';
-    const sig = `${isBasic}_${colHex}_${mapId}`;
+    const nrmId = (mat && mat.normalMap) ? mat.normalMap.uuid : 'none';
+    const rghId = (mat && mat.roughnessMap) ? mat.roughnessMap.uuid : 'none';
+    const metBin = (mat && typeof mat.metalness === 'number') ? Math.round(mat.metalness * 3) : 0;
+    const sig = `${isBasic}_${em}_${colHex}_${mapId}_${nrmId}_${rghId}_${metBin}`;
     let b = buckets.get(sig);
     if (!b) { b = { mat, geos: [] }; buckets.set(sig, b); }
     const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
@@ -1472,10 +1143,10 @@ function getMergedStaticPropParts(key) {
   return parts;
 }
 
-function cloneStylized3D(key, outlineThick = 0.022, castsShadow = true, rimBoost = false) {
+function cloneStylized3D(key, outlineThick = 0, castsShadow = true, rimBoost = false, isShotgun = false) {
   const root = MODELS[key].clone(true);
   root.traverse((o) => { if (o.isMesh && o.material) o.material = o.material.clone(); });
-  applySpiderVerseToonAndOutline(root, outlineThick, castsShadow, rimBoost);
+  upgradeGlbToNoirPbr(root, { castsShadow, rimBoost, isShotgun });
   return root;
 }
 
@@ -1587,21 +1258,23 @@ function buildOpenWorldCity() {
   state.gregorNpc = null; state.gateMarker = null; state.cutscene = null; state.skyDome = null;
   state.bossAwake = false; state.portalUnlocked = false; state.anchorsBroken = 0;
 
-  // 360° Museum-Grade Gustave Doré Woodcut Engraving Moonlit Sky Dome!
+  streetlampPool.clear();
+
+  // 360° Cold Moonlit Gothic Night Sky Dome (seamless dark noir atmosphere!)
   const skyDome = new THREE.Mesh(
     new THREE.SphereGeometry(235, 28, 16),
-    new THREE.MeshBasicMaterial({ map: TEX.skyDome, side: THREE.BackSide, fog: false })
+    new THREE.MeshBasicMaterial({ map: TEX.skyDome, color: 0x5c6e8a, side: THREE.BackSide, fog: false })
   );
   skyDome.rotation.y = Math.PI * 0.5;
   levelGroup.add(skyDome);
   state.skyDome = skyDome;
 
-  const inkIronMat = new THREE.MeshToonMaterial({ color: 0x161614, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
-  const inkLightMat = new THREE.MeshToonMaterial({ color: 0xded9cb, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
-  const concreteMat = new THREE.MeshToonMaterial({ color: 0x8f8b80, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
-  const brickMat = new THREE.MeshStandardMaterial({ map: TEX.alleyWall, roughness: 0.96, metalness: 0.0 });
-  const bldgLightMat = new THREE.MeshStandardMaterial({ map: TEX.skyLight, roughness: 0.96, metalness: 0.0 });
-  const bldgDarkMat = new THREE.MeshStandardMaterial({ map: TEX.skyDark, roughness: 0.98, metalness: 0.0 });
+  // Full Dark-Atmospheric Poly Haven PBR City Material Suite (All 18 PBR maps + wet puddles + auto-Normal facades!)
+  const cityMats = createNoirCityMaterials(IS_MOBILE);
+  const {
+    terrainMat, asphaltNSMat, asphaltEWMat,
+    inkIronMat, inkLightMat, concreteMat, brickMat, bldgLightMat, bldgDarkMat, curbMat, snowDriftMat
+  } = cityMats;
 
   // Shared Unit Box Geometry + Automatic GPU InstancedMesh Batching (Collapses ~400 static draw calls into ~10!)
   const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -1616,7 +1289,7 @@ function buildOpenWorldCity() {
     }
   };
 
-  // SOLID CARVED STONE MONUMENTAL STAIRCASE (Every step extends solidly below ground — ZERO floating planks!)
+  // SOLID CARVED STONE MONUMENTAL STAIRCASE (Stepped balustrades follow hillside slope cleanly!)
   const addSolidStaircase = (x1, x2, z1, z2, yStart, yEnd, steps = 14, mat = concreteMat) => {
     state.ramps.push({ minX: Math.min(x1, x2), maxX: Math.max(x1, x2), minZ: Math.min(z1, z2), maxZ: Math.max(z1, z2), z1, z2, x1, x2, yStart, yEnd, axis: 'z' });
     const w = Math.abs(x2 - x1), cx = (x1 + x2) / 2;
@@ -1625,17 +1298,20 @@ function buildOpenWorldCity() {
       const t = (i + 0.5) / steps;
       const topY = yStart + (yEnd - yStart) * t;
       const sz = z1 + (z2 - z1) * t;
-      const h = (topY - (yStart - 2.4));
-      addBox(w, h, stepD + 0.14, cx, topY - h * 0.5, sz, mat, false, false, true);
-      // Crisp pale snow/chalk nosing lip on each monumental stair riser
-      addBox(w + 0.08, 0.09, 0.20, cx, topY - 0.03, sz + (z2 < z1 ? stepD * 0.45 : -stepD * 0.45), inkLightMat);
+      const h = (topY - (yStart - 2.6));
+      addBox(w, h, stepD + 0.16, cx, topY - h * 0.5, sz, mat, false, false, true);
+      // Crisp pale limestone nosing lip on each monumental stair riser
+      addBox(w + 0.06, 0.08, 0.18, cx, topY - 0.025, sz + (z2 < z1 ? stepD * 0.45 : -stepD * 0.45), inkLightMat);
+      // Stepped terraced dark-stone balustrades flanking every 2nd step (zero awkward slicing slabs!)
+      if (i % 2 === 0) {
+        const bH = h + 1.15;
+        const bTop = topY + 1.15;
+        addBox(1.35, bH, stepD * 2.15, Math.min(x1, x2) - 0.68, bTop - bH * 0.5, sz, inkIronMat, true, false, true);
+        addBox(1.35, bH, stepD * 2.15, Math.max(x1, x2) + 0.68, bTop - bH * 0.5, sz, inkIronMat, true, false, true);
+        addBox(1.48, 0.14, stepD * 2.22, Math.min(x1, x2) - 0.68, bTop + 0.06, sz, inkLightMat);
+        addBox(1.48, 0.14, stepD * 2.22, Math.max(x1, x2) + 0.68, bTop + 0.06, sz, inkLightMat);
+      }
     }
-    // Flanking heavy carved stone balustrades anchored into the hillside!
-    const midZ = (z1 + z2) / 2, lenZ = Math.abs(z2 - z1) + 1.2;
-    const wallH = (yEnd - yStart) + 3.6;
-    const wallY = yEnd + 1.2 - wallH * 0.5;
-    addBox(1.8, wallH, lenZ, Math.min(x1, x2) - 0.9, wallY, midZ, inkIronMat, true, false, true);
-    addBox(1.8, wallH, lenZ, Math.max(x1, x2) + 0.9, wallY, midZ, inkIronMat, true, false, true);
   };
 
   // Terrain-Conforming Road Ribbon Mesh (smoothly hugs hills & sunken trench with zero Z-fighting!)
@@ -1669,23 +1345,31 @@ function buildOpenWorldCity() {
     return null;
   };
 
-  const lampConeGeo = new THREE.ConeGeometry(2.6, 5.8, 12, 1, true);
-  const lampConeMat = new THREE.MeshBasicMaterial({ color: 0xebeae4, transparent: true, opacity: 0.075, side: THREE.DoubleSide, depthWrite: false });
+  const lampConeGeo = new THREE.ConeGeometry(2.9, 6.0, 14, 1, true);
+  const lampConeMat = new THREE.MeshBasicMaterial({
+    color: 0xffc880, transparent: true, opacity: 0.068,
+    blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false
+  });
+  const lampBulbGeo = new THREE.SphereGeometry(0.18, 8, 6);
+  const lampBulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 2.0, 1.1), toneMapped: false });
   const addStreetlamp = (x, yOff, z, rotY) => {
     const y = getTerrainHeight(x, z) + yOff;
     addProp('prop_streetlamp', x, y, z, 1.05, rotY, 0.3, 0.014, 6.0, true);
     const fx = Math.sin(rotY) * 1.55, fz = Math.cos(rotY) * 1.55;
     const cone = new THREE.Mesh(lampConeGeo, lampConeMat);
-    cone.position.set(x + fx, y + 3.0, z + fz);
+    cone.position.set(x + fx, y + 3.1, z + fz);
     cone.updateMatrix(); cone.matrixAutoUpdate = false;
     levelGroup.add(cone);
     state.volCones.push(cone);
+    const bulb = new THREE.Mesh(lampBulbGeo, lampBulbMat);
+    bulb.position.set(x + fx, y + 5.75, z + fz);
+    bulb.updateMatrix(); bulb.matrixAutoUpdate = false;
+    levelGroup.add(bulb);
+    streetlampPool.addFixture(x + fx, y + 5.1, z + fz, 'lamp');
   };
 
   // ---- LIVING-CITY ARCHITECTURAL & ATMOSPHERIC HELPERS ----
-  const curbMat = new THREE.MeshToonMaterial({ color: 0x6b6860, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
-  const snowDriftMat = new THREE.MeshToonMaterial({ color: 0xe2ddd0, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
-  const cableMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  const cableMat = new THREE.MeshBasicMaterial({ color: 0x05070c });
   const driftGeo = new THREE.SphereGeometry(1, 10, 7);
   const pennantGeo = new THREE.PlaneGeometry(0.42, 0.56);
   const pennantLightMat = new THREE.MeshBasicMaterial({ color: 0xe0dbd0, side: THREE.DoubleSide });
@@ -1749,10 +1433,17 @@ function buildOpenWorldCity() {
   };
 
   const emberGeo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
-  const emberMat = new THREE.MeshBasicMaterial({ color: 0xebe6d8 });
+  const emberMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.15, 0.42), toneMapped: false });
+  const fireCoreGeo = new THREE.DodecahedronGeometry(0.32, 0);
+  const fireCoreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 1.05, 0.30), toneMapped: false });
   const addBurnBarrel = (x, yOff, z) => {
     const y = getTerrainHeight(x, z) + yOff;
     addProp('prop_burn_barrel', x, y, z, 1.05, Math.random() * 6, 0.55, 0.016, 1.15, true);
+    const fc = new THREE.Mesh(fireCoreGeo, fireCoreMat);
+    fc.position.set(x, y + 1.02, z);
+    fc.updateMatrix(); fc.matrixAutoUpdate = false;
+    levelGroup.add(fc);
+    streetlampPool.addFixture(x, y + 1.45, z, 'fire');
     addSteamManhole(x, y + 0.9, z, false, true);
     for (let i = 0; i < 7; i++) {
       const em = new THREE.Mesh(emberGeo, emberMat);
@@ -1782,19 +1473,19 @@ function buildOpenWorldCity() {
     levelGroup.add(grp);
   };
 
-  // MULTI-LAYERED DETAILED NOIR BUILDING WITH DEEP FOUNDATION SKIRT (ZERO FLOATING ON SLOPES!)
+  // MULTI-LAYERED DETAILED NOIR BUILDING WITH GROUNDED GRANITE PLINTH & LIT PBR STOREFRONTS!
   const buildDetailedNoirBuilding = (bx, bz, bw, bh, bd, baseMat, opts = {}) => {
     const by = getTerrainHeight(bx, bz);
     const skirt = 8.5; // Deep stone foundation extending below sloped hillsides!
-    // 1. Deep Grounded Foundation Plinth + Raised Sidewalk Apron
-    addBox(bw + 3.6, skirt + 0.35, bd + 3.6, bx, by - skirt * 0.5 + 0.12, bz, curbMat);
+    // 1. Sleek Stepped Granite Plinth (no awkward protruding slab cliffs on hills!)
+    addBox(bw + 1.35, skirt + 0.28, bd + 1.35, bx, by - skirt * 0.5 + 0.08, bz, curbMat);
     // 2. Main Structural Tower Core (Collider + LOS Blocker)
     addBox(bw, bh, bd, bx, by + bh * 0.5, bz, baseMat, true, true);
-    // 3. Heavy Ground-Floor Dark Masonry Plinth + Vertical Corner Stone Pilasters!
+    // 3. Heavy Ground-Floor Dark Iron/Stone Plinth + Vertical Corner Stone Pilasters!
     addBox(bw + 0.26, 4.1 + skirt * 0.4, bd + 0.26, bx, by + 2.05 - skirt * 0.2, bz, inkIronMat);
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
       addBox(0.85, bh + 0.4, 0.85, bx + sx * (bw * 0.5 - 0.15), by + bh * 0.5, bz + sz * (bd * 0.5 - 0.15), concreteMat);
-      addSnowDrift(bx + sx * (bw * 0.5 + 1.1), 0.14, bz + sz * (bd * 0.5 + 1.1), 1.5, 0.42, 1.3, sx * sz);
+      addSnowDrift(bx + sx * (bw * 0.5 + 1.0), 0.12, bz + sz * (bd * 0.5 + 1.0), 1.4, 0.38, 1.2, sx * sz);
     });
     // 4. Protruding Horizontal Stone Floor Belt-Courses & Ledges every ~4.2m!
     for (let ly = 4.25; ly < bh - 1.2; ly += 4.2) {
@@ -1806,13 +1497,22 @@ function buildOpenWorldCity() {
     addBox(bw + 0.7, 1.05, bd + 0.7, bx, by + bh + 0.55, bz, inkIronMat);
     addBox(bw + 0.9, 0.26, bd + 0.9, bx, by + bh + 1.14, bz, snowDriftMat);
 
-    // 6. Ground-Floor Distressed Storefronts + 3D Awnings + 3D Fire Escapes!
+    // 6. Ground-Floor Lit PBR Storefronts (Warm glowing interiors + framed depth + 3D Awnings & Fire Escapes!)
     const faces = opts.faces || ['N', 'S', 'E', 'W'];
     const shops = opts.shops || ['24H BODEGA', 'MIDNIGHT CAFE', 'NOIR DINER', 'NEW YEAR CLUB'];
     faces.forEach((f, fi) => {
       const shopTitle = shops[fi % shops.length];
-      const accent = (fi % 2 === 0) ? '#ebe6d8' : '#dcd7c9';
-      const sfMat = new THREE.MeshBasicMaterial({ map: makeStorefrontTex(shopTitle, '24H', accent) });
+      const accent = (fi % 2 === 0) ? '#f2cfa0' : '#d8e0ec';
+      const sfTex = makeStorefrontTex(shopTitle, '24H', accent);
+      const sfMat = patchNoirPbrShader(new THREE.MeshStandardMaterial({
+        map: sfTex,
+        emissive: new THREE.Color(fi % 2 === 0 ? 0xd99e58 : 0x8ea8c8),
+        emissiveMap: sfTex,
+        emissiveIntensity: 0.44,
+        roughness: 0.38,
+        metalness: 0.22,
+        envMapIntensity: 1.15
+      }), { hatchStrength: 0.12, rimStrength: 0.18 });
       const sfW = (f === 'N' || f === 'S') ? Math.min(12.5, bw - 3.6) : Math.min(12.5, bd - 3.6);
       const sfMesh = new THREE.Mesh(new THREE.PlaneGeometry(sfW, 3.6), sfMat);
 
@@ -1820,15 +1520,19 @@ function buildOpenWorldCity() {
       if (f === 'N') {
         fz = bz - bd * 0.5 - 0.18; sfMesh.rotation.y = Math.PI;
         awZ = bz - bd * 0.5 - 0.12; feX = bx - bw * 0.22; feZ = bz - bd * 0.5 - 0.10; rotY = 0;
+        addBox(sfW + 0.55, 3.85, 0.22, fx, by + 2.02, fz + 0.08, inkIronMat);
       } else if (f === 'S') {
         fz = bz + bd * 0.5 + 0.18; sfMesh.rotation.y = 0;
         awZ = bz + bd * 0.5 + 0.12; feX = bx + bw * 0.22; feZ = bz + bd * 0.5 + 0.10; rotY = Math.PI;
+        addBox(sfW + 0.55, 3.85, 0.22, fx, by + 2.02, fz - 0.08, inkIronMat);
       } else if (f === 'W') {
         fx = bx - bw * 0.5 - 0.18; sfMesh.rotation.y = -Math.PI / 2;
         awX = bx - bw * 0.5 - 0.12; feX = bx - bw * 0.5 - 0.10; feZ = bz + bd * 0.22; rotY = Math.PI / 2;
+        addBox(0.22, 3.85, sfW + 0.55, fx + 0.08, by + 2.02, fz, inkIronMat);
       } else {
         fx = bx + bw * 0.5 + 0.18; sfMesh.rotation.y = Math.PI / 2;
         awX = bx + bw * 0.5 + 0.12; feX = bx + bw * 0.5 + 0.10; feZ = bz - bd * 0.22; rotY = -Math.PI / 2;
+        addBox(0.22, 3.85, sfW + 0.55, fx - 0.08, by + 2.02, fz, inkIronMat);
       }
       sfMesh.position.set(fx, by + 2.02, fz);
       levelGroup.add(sfMesh);
@@ -1853,7 +1557,7 @@ function buildOpenWorldCity() {
   };
 
   // =========================================================================
-  // 1. TRUE 316×316M SUBDIVIDED SCULPTED NON-FLAT TERRAIN HEIGHTFIELD!
+  // 1. TRUE 316×316M SUBDIVIDED SCULPTED NON-FLAT TERRAIN HEIGHTFIELD (POLY HAVEN PBR!)
   // =========================================================================
   const terrainGeo = new THREE.PlaneGeometry(316, 316, 128, 128);
   terrainGeo.rotateX(-Math.PI / 2);
@@ -1862,22 +1566,13 @@ function buildOpenWorldCity() {
     tPos.setY(i, getTerrainHeight(tPos.getX(i), tPos.getZ(i)));
   }
   terrainGeo.computeVertexNormals();
-  TEX.snowGround.repeat.set(34, 34);
-  const terrainMesh = new THREE.Mesh(
-    terrainGeo,
-    new THREE.MeshStandardMaterial({ map: TEX.snowGround, roughness: 0.90, metalness: 0.0 })
-  );
+  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
   levelGroup.add(terrainMesh);
 
-  // Terrain-Conforming Sloped Asphalt Boulevards (N-S climbs to Acropolis & descends to Sunken Trench; E-W climbs both ridges!)
-  const asphaltNS = new THREE.MeshStandardMaterial({ map: makeInkAsphaltTex(), roughness: 0.90 });
-  asphaltNS.map.repeat.set(1, 16);
-  const asphaltEW = new THREE.MeshStandardMaterial({ map: makeInkAsphaltTex(), roughness: 0.90 });
-  asphaltEW.map.repeat.set(1, 16);
-  asphaltEW.map.rotation = Math.PI / 2;
-  addTerrainRoadRibbon(-11, 11, -85, 118, 4, 48, asphaltNS, 0.06);
-  addTerrainRoadRibbon(-118, 118, -11, 11, 48, 4, asphaltEW, 0.055);
+  // Wet Rain/Slush Reflective Asphalt Boulevards (Real Poly Haven Normal + Puddle Roughness!)
+  addTerrainRoadRibbon(-11, 11, -85, 118, 4, 48, asphaltNSMat, 0.06);
+  addTerrainRoadRibbon(-118, 118, -11, 11, 48, 4, asphaltEWMat, 0.055);
 
   const stripeMat = new THREE.MeshBasicMaterial({ color: 0xd8d6cf });
   const stripeTransforms = [];
@@ -2500,18 +2195,15 @@ function buildOpenWorldCity() {
 
 function spawnAnchor(label, x, y, z) {
   const grp = new THREE.Group();
-  // Strict monochrome Lovecraftian Anchor (Chalk-White Core + Jagged Pitch-Black Ring + Pale Etched Beacon!)
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 0.6, 8), new THREE.MeshToonMaterial({ color: 0x101010, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT }));
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 0.6, 8), patchNoirPbrShader(new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.65, metalness: 0.55 })));
   base.position.y = 0.3; grp.add(base);
-  const core = new THREE.Mesh(new THREE.OctahedronGeometry(1.18, 0), new THREE.MeshBasicMaterial({ color: 0xebe6d8 }));
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(1.18, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.15, 2.0), toneMapped: false }));
   core.position.y = 2.4; grp.add(core);
-  const coreOl = new THREE.Mesh(new THREE.OctahedronGeometry(1.30, 0), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide }));
-  coreOl.position.y = 2.4; grp.add(coreOl);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.12, 8, 24), new THREE.MeshBasicMaterial({ color: 0x000000 }));
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.12, 8, 24), new THREE.MeshStandardMaterial({ color: 0x12161e, roughness: 0.3, metalness: 0.85 }));
   ring.position.y = 2.4; grp.add(ring);
   const beacon = new THREE.Mesh(
     new THREE.CylinderGeometry(0.14, 0.28, 52, 8, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xe4dfd0, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: 0xcfe0ff, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
   );
   beacon.position.y = 26; grp.add(beacon);
 
@@ -2526,16 +2218,12 @@ function spawnAnchor(label, x, y, z) {
 function createRedHeartGreatswordMesh() {
   const g = new THREE.Group();
   g.name = 'RedHeartGreatsword';
-  const darkSteel = new THREE.MeshToonMaterial({ color: 0x1e1b1d, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
-  const crimsonGlow = new THREE.MeshBasicMaterial({ color: 0xff2420 });
-  const brightEdge = new THREE.MeshBasicMaterial({ color: 0xff9a8a });
-  const inkOl = makeOutlineMat(0.026);
-  const addPart = (geo, mat, px, py, pz, rx = 0, ry = 0, rz = 0, ol = true) => {
+  const darkSteel = patchNoirPbrShader(new THREE.MeshStandardMaterial({ color: 0x2a2f38, roughness: 0.28, metalness: 0.85 }));
+  const crimsonGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 0.28, 0.22), toneMapped: false });
+  const brightEdge = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.4, 1.2), toneMapped: false });
+  const addPart = (geo, mat, px, py, pz, rx = 0, ry = 0, rz = 0) => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(px, py, pz); m.rotation.set(rx, ry, rz);
-    if (ol) {
-      const o = new THREE.Mesh(geo, inkOl); o.userData.isOutline = true; m.add(o);
-    }
     g.add(m); return m;
   };
   // Pommel & wrapped hilt
@@ -2545,35 +2233,36 @@ function createRedHeartGreatswordMesh() {
   addPart(new THREE.BoxGeometry(0.92, 0.14, 0.16), darkSteel, 0, 0.12, 0);
   addPart(new THREE.ConeGeometry(0.18, 0.36, 4), crimsonGlow, -0.46, 0.14, 0, 0, 0, 1.35);
   addPart(new THREE.ConeGeometry(0.18, 0.36, 4), crimsonGlow,  0.46, 0.14, 0, 0, 0, -1.35);
-  addPart(new THREE.OctahedronGeometry(0.20, 0), crimsonGlow, 0, 0.16, 0.06, 0, 0, 0, false);
+  addPart(new THREE.OctahedronGeometry(0.20, 0), crimsonGlow, 0, 0.16, 0.06, 0, 0, 0);
   // Massive broad crimson-veined blade + tapering tip
   addPart(new THREE.BoxGeometry(0.30, 2.05, 0.08), darkSteel, 0, 1.22, 0);
-  addPart(new THREE.BoxGeometry(0.11, 1.92, 0.11), crimsonGlow, 0, 1.20, 0, 0, 0, 0, false);
-  addPart(new THREE.BoxGeometry(0.04, 1.75, 0.12), brightEdge, 0, 1.22, 0, 0, 0, 0, false);
+  addPart(new THREE.BoxGeometry(0.11, 1.92, 0.11), crimsonGlow, 0, 1.20, 0, 0, 0, 0);
+  addPart(new THREE.BoxGeometry(0.04, 1.75, 0.12), brightEdge, 0, 1.22, 0, 0, 0, 0);
   addPart(new THREE.ConeGeometry(0.21, 0.62, 4), crimsonGlow, 0, 2.52, 0, 0, Math.PI * 0.25, 0);
   return g;
 }
 
 function createWojakHumanoidRig(isDark = false) {
   const root = new THREE.Group();
-  const cloakMat = new THREE.MeshToonMaterial({
-    color: isDark ? 0x160708 : 0x2a2926,
-    map: DISTRESSED_INK_MAP,
-    gradientMap: TOON_GRADIENT
+  const cloakMat = patchNoirPbrShader(new THREE.MeshStandardMaterial({
+    color: isDark ? 0x1b0b0e : 0x333842,
+    roughness: 0.82,
+    metalness: 0.12
+  }), { rimStrength: 0.48 });
+  const skinMat = patchNoirPbrShader(new THREE.MeshStandardMaterial({
+    color: isDark ? 0x2c1619 : 0xd8d5cc,
+    roughness: 0.68,
+    metalness: 0.04
+  }), { rimStrength: 0.35 });
+  const accentMat = new THREE.MeshBasicMaterial({
+    color: isDark ? new THREE.Color(2.6, 0.25, 0.20) : new THREE.Color(0.35, 2.5, 0.95),
+    toneMapped: false
   });
-  const skinMat = new THREE.MeshToonMaterial({
-    color: isDark ? 0x261214 : 0xe4dfd1,
-    map: DISTRESSED_INK_MAP,
-    gradientMap: TOON_GRADIENT
-  });
-  const accentMat = new THREE.MeshBasicMaterial({ color: isDark ? 0xff221d : 0x24f26b });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: isDark ? 0xff2820 : 0x050505 });
-  const olMat = makeOutlineMat(isDark ? 0.036 : 0.026);
-  const mk = (geo, mat, px = 0, py = 0, pz = 0, addOl = true) => {
+  const eyeMat = new THREE.MeshBasicMaterial({ color: isDark ? new THREE.Color(2.8, 0.3, 0.2) : 0x050505, toneMapped: !isDark });
+  const mk = (geo, mat, px = 0, py = 0, pz = 0) => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(px, py, pz);
     m.castShadow = true; m.receiveShadow = true;
-    if (addOl) { const o = new THREE.Mesh(geo, olMat); o.userData.isOutline = true; m.add(o); }
     return m;
   };
 
@@ -3379,13 +3068,11 @@ function addSnowDecal(x, y, z, isCrimson = false, size = 1.8) {
 
 const shellHullGeo = new THREE.CylinderGeometry(0.020, 0.020, 0.056, 8);
 const shellBrassGeo = new THREE.CylinderGeometry(0.0215, 0.0215, 0.020, 8);
-const shellHullMat = new THREE.MeshToonMaterial({ color: 0xe6e0d2, map: DISTRESSED_INK_MAP, gradientMap: TOON_GRADIENT });
-const shellBrassMat = new THREE.MeshBasicMaterial({ color: 0xc8b272 });
-const shellInkOlMat = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide });
+const shellHullMat = new THREE.MeshStandardMaterial({ color: 0xa82420, roughness: 0.42, metalness: 0.15 });
+const shellBrassMat = new THREE.MeshStandardMaterial({ color: 0xd4b262, roughness: 0.22, metalness: 0.88 });
 function ejectPhysicalShell(sideOff = 0) {
   const g = new THREE.Group();
   const hull = new THREE.Mesh(shellHullGeo, shellHullMat); hull.position.y = 0.01;
-  const hullOl = new THREE.Mesh(shellHullGeo, shellInkOlMat); hullOl.scale.set(1.18, 1.05, 1.18); hull.add(hullOl);
   const brass = new THREE.Mesh(shellBrassGeo, shellBrassMat); brass.position.y = -0.024;
   g.add(hull, brass);
   const rx = Math.cos(state.yaw), rz = -Math.sin(state.yaw), fx = -Math.sin(state.yaw), fz = -Math.cos(state.yaw);
@@ -6053,13 +5740,19 @@ function loop(now) {
     an.core.rotation.y += dt * 1.4; an.ring.rotation.x += dt * 0.9; an.ring.rotation.y -= dt * 1.1;
   });
 
-  // Fixed Stable Handheld Flashlight + GPU World-Space Dust Uniform Sync (ZERO CPU particle upload!)
+  // Fixed Stable Handheld Flashlight + Volumetric Dust Cone + Pooled Sodium Streetlamp Lights!
   const tSec = now * 0.001;
   if (state.flashlightOn) {
-    // Ultra-subtle organic incandescent warmth drift (NO jarring erratic flickering or displacement!)
     const subtleDrift = 0.97 + Math.sin(tSec * 2.1) * 0.025 + Math.sin(tSec * 6.7) * 0.012;
-    flashlight.intensity = 7.2 * subtleDrift;
+    flashlight.intensity = 18.0 * subtleDrift;
+    volFlashBeam.visible = true;
+    volFlashBeam.material.uniforms.uTime.value = tSec;
+    volFlashBeam.material.uniforms.uIntensity.value = subtleDrift;
+  } else {
+    flashlight.intensity = 0;
+    volFlashBeam.visible = false;
   }
+  streetlampPool.update(state.px, state.pz, tSec);
   camera.updateMatrixWorld();
   flashlight.getWorldPosition(_flashWorldPos);
   camera.getWorldDirection(_flashWorldDir);
@@ -6251,20 +5944,34 @@ function loop(now) {
     state.poisonT = Math.max(0, state.poisonT - dt);
     hurtPlayer(2.8 * dt, true);
   }
-  // Animate Gregor the Bed Bug with lively staggered 6-leg insect waves + gentle breathing rock!
+  // True Per-Frame Stepped-on-2s Gregor Idle Sequence (Asymmetric breathing + staggered insect leg twitches!)
   if (state.gregorNpc) {
-    const gt = now * 0.0036;
-    state.gregorNpc.legs.forEach((lg, idx) => {
-      const ph = gt + idx * 0.85;
-      lg.rotation.z = Math.sin(ph) * 0.26 + Math.sin(ph * 2.1) * 0.08;
-      lg.rotation.x = Math.cos(ph * 0.7) * 0.12;
-    });
-    if (state.gregorNpc.body) {
-      state.gregorNpc.body.rotation.z = Math.sin(gt * 0.55) * 0.045;
-      state.gregorNpc.body.scale.y = 1.0 + Math.sin(gt * 1.1) * 0.028;
+    if (!state.gregorNpc.seq) {
+      state.gregorNpc.seq = new DiscreteFrameSequence([
+        { dur: 0.14, pose: { bodyZ:  0.00, bodySy: 1.00, legs: [ 0.08, -0.05,  0.14, -0.10,  0.04, -0.08], armL:  0.06, armR: -0.04 } },
+        { dur: 0.12, pose: { bodyZ:  0.03, bodySy: 1.03, legs: [ 0.24,  0.04, -0.06,  0.16, -0.12,  0.10], armL:  0.18, armR:  0.08 } },
+        { dur: 0.18, pose: { bodyZ:  0.04, bodySy: 1.05, legs: [ 0.30,  0.12, -0.14,  0.22, -0.16,  0.18], armL:  0.24, armR:  0.14 } }, // inhale hold
+        { dur: 0.10, pose: { bodyZ:  0.01, bodySy: 1.02, legs: [ 0.10,  0.24,  0.05,  0.04,  0.12, -0.06], armL:  0.08, armR: -0.10 } },
+        { dur: 0.12, pose: { bodyZ: -0.03, bodySy: 0.98, legs: [-0.14,  0.18,  0.26, -0.16,  0.22, -0.18], armL: -0.12, armR: -0.22 } },
+        { dur: 0.22, pose: { bodyZ: -0.04, bodySy: 0.96, legs: [-0.20, -0.08,  0.22, -0.24,  0.16, -0.22], armL: -0.18, armR: -0.16 } }, // exhale settle
+        { dur: 0.08, pose: { bodyZ: -0.02, bodySy: 0.99, legs: [-0.04, -0.26,  0.08, -0.06, -0.22,  0.12], armL: -0.04, armR:  0.04 } }, // quick twitch
+        { dur: 0.14, pose: { bodyZ:  0.00, bodySy: 1.01, legs: [ 0.16, -0.14, -0.10,  0.12, -0.08,  0.20], armL:  0.10, armR:  0.12 } }
+      ], true);
     }
-    if (state.gregorNpc.armL) state.gregorNpc.armL.rotation.x = Math.sin(gt * 1.3) * 0.22;
-    if (state.gregorNpc.armR) state.gregorNpc.armR.rotation.x = Math.cos(gt * 1.3) * 0.22;
+    const gp = state.gregorNpc.seq.step(dt);
+    if (gp) {
+      state.gregorNpc.legs.forEach((lg, idx) => {
+        const targetZ = gp.legs[idx % gp.legs.length] || 0;
+        lg.rotation.z = targetZ;
+        lg.rotation.x = targetZ * 0.42;
+      });
+      if (state.gregorNpc.body) {
+        state.gregorNpc.body.rotation.z = gp.bodyZ;
+        state.gregorNpc.body.scale.y = gp.bodySy;
+      }
+      if (state.gregorNpc.armL) state.gregorNpc.armL.rotation.x = gp.armL;
+      if (state.gregorNpc.armR) state.gregorNpc.armR.rotation.x = gp.armR;
+    }
     const nearG = Math.hypot(state.px - state.gregorNpc.x, state.pz - state.gregorNpc.z) < 5.8;
     if (interactPrompt) interactPrompt.hidden = !nearG;
   }
@@ -6386,10 +6093,11 @@ function loop(now) {
     } else state.onGround = false;
   }
 
-  // Smooth small stair/curb eye transitions while keeping jumps crisp
+  // Smooth Quake-style stair/curb eye offset (ZERO vertical camera stutter on staircases!)
   if (state.onGround) {
-    state.smoothPy += (state.py - state.smoothPy) * Math.min(1, dt * 22);
-    if (Math.abs(state.py - state.smoothPy) > 0.65) state.smoothPy = state.py;
+    const stepDelta = state.py - state.smoothPy;
+    if (Math.abs(stepDelta) > 0.85) state.smoothPy = state.py;
+    else state.smoothPy += stepDelta * (1 - Math.exp(-18 * dt));
   } else {
     state.smoothPy = state.py;
   }
@@ -7299,7 +7007,8 @@ Promise.all(
     })
   )
 ).then(() => {
-  wpnMeshes.shotgun = cloneStylized3D('wpn_shotgun', 0.011);
+  // Shotgun [0]: 100% preserved geometry, rig, stats, recoil & break-action reload — PBR lit!
+  wpnMeshes.shotgun = cloneStylized3D('wpn_shotgun', 0, false, false, true);
   wpnMeshes.shotgun.scale.setScalar(0.95);
   wpnMeshes.shotgun.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
   wpnParts.barrelPivot = wpnMeshes.shotgun.getObjectByName('BarrelPivot');
