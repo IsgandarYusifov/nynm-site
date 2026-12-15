@@ -2483,34 +2483,8 @@ function buildOpenWorldCity() {
   state.colliders.push({ minX: -9.1, maxX: -5.9, minZ: 4.5, maxZ: 7.9, topY: gregY + 1.55, blocksLOS: false });
   rebuildColliderGrid();
 
-  // =========================================================================
-  // SMOOTH EXPLORATION VALLEY POPULATION (16 WELL-SPACED MOBS — 55% FEWER AMBIENT MOBS!)
-  // Wide safe radius (>= 50m) around Central Plaza & Gregor — peaceful exploration, zero swarming!
-  // CRITICAL: Sisyphus is NOT on the map by default — spawns ONLY when Gregor triggers Quest 1 or Quest 3!
-  // =========================================================================
-  // 5 Ouroboros Wheel-Serpents widely spaced across outer districts
-  [[-56, -14], [56, 14], [-18, -58], [18, 60], [-88, 18]].forEach(([x, z]) => {
-    spawnEnemy('ouroboros', x, z);
-  });
-
-  // 4 Hollow Doomers patrolling outer side alleys & hillsides
-  [[-68, -18], [68, 18], [-104, 10], [104, -12]].forEach(([x, z]) => {
-    spawnEnemy('doomer', x, z);
-  });
-
-  // 3 Bear Acolytes holding far ridges & northern/southern approaches
-  [[-18, -78], [18, -78], [0, 76]].forEach(([x, z]) => {
-    spawnEnemy('acolyte', x, z);
-  });
-
-  // 2 Liquidation Bears guarding deep outer yards
-  [[-86, -10], [18, 102]].forEach(([x, z]) => {
-    spawnEnemy('bear', x, z);
-  });
-
-  // 2 Far-District Optional Elite Wardens (East Industrial Ridge & West Hillside Catacombs)
-  spawnEnemy('fud_golem', 102, -10);
-  spawnEnemy('liquidator', -98, -8);
+  // All prototype mobs cleared for complete visual & enemy overhaul (v45)!
+  // City & Gregor remain cleanly explorable while we redesign the new enemy roster from scratch.
 
   // Supplies grounded cleanly across all 5 sculpted districts!
   [[-46, 0, 'hp'], [46, 0, 'ammo'], [0, 48, 'hp'], [0, -44, 'ammo'],
@@ -6197,48 +6171,7 @@ function loop(now) {
     return [chosen.x + (Math.random() - 0.5) * 6, chosen.z + (Math.random() - 0.5) * 6];
   };
 
-  // Quest 2 Ouroboros Respawner (reliable 6 desktop / 5 mobile spawns at >= 44m, drops +2 shards each!)
-  if (state.questStage === 2 && state.nagaShards < 10) {
-    const liveOuro = state.enemies.filter((en) => en.alive && en.kind === 'ouroboros').length;
-    if (liveOuro < (IS_MOBILE ? 5 : 6)) {
-      state.ouroRespawnT += simDt;
-      if (state.ouroRespawnT >= 5.5) {
-        state.ouroRespawnT = 0;
-        const spot = pickDistributedNode(44, 120, 20);
-        if (spot) {
-          spawnEnemy('ouroboros', spot[0], spot[1]);
-          state.totalEnemies = state.enemies.length;
-        }
-      }
-    }
-  }
-
-  // Reduced Ambient District Respawner (55% lower cap: 13 desktop / 9 mobile, 10.5s cooldown, >= 56m away!)
-  // During Stage 8 Green Candle training, ticks faster (6.0s) so the player never waits for targets!
-  const liveAmbient = state.enemies.filter((en) => en.alive && !en.isBoss && !en.miniBoss).length;
-  const ambCap = state.questStage === 8 ? (IS_MOBILE ? 12 : 16) : (IS_MOBILE ? 9 : 13);
-  const ambCD = state.questStage === 8 ? 6.0 : (IS_MOBILE ? 12.0 : 10.5);
-  if (liveAmbient < ambCap) {
-    state.ambientRespawnT += simDt;
-    if (state.ambientRespawnT >= ambCD) {
-      state.ambientRespawnT = 0;
-      const spot = pickDistributedNode(56, 126, 22);
-      if (spot) {
-        const pool = ['doomer', 'ouroboros', 'acolyte', 'bear', 'doomer', 'ouroboros'];
-        const kind = pool[Math.floor(Math.random() * pool.length)];
-        spawnEnemy(kind, spot[0], spot[1]);
-        state.totalEnemies = state.enemies.length;
-      }
-    }
-  }
-
-  // Endgame Periodic Bobo Respawner (test Green Candle [Q] or farm Bobo after defeating him!)
-  if (state.boboDefeatedOnce && !state.enemies.some((en) => en.alive && en.kind === 'bobo')) {
-    state.boboRespawnT -= simDt;
-    if (state.boboRespawnT <= 0) {
-      summonBoboBoss(true);
-    }
-  }
+  // All prototype mob respawners disabled while enemy roster & atmosphere are rebuilt from scratch (v45).
 
   // Animate Erupting Secret Green Candles ([Q] Ability) & Dark Wojak's Red Candle Eruptions!
   for (let i = state.greenCandles.length - 1; i >= 0; i--) {
