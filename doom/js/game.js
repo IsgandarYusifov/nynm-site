@@ -569,7 +569,6 @@ function makeFlashlightGoboTex() {
     g.beginPath(); g.arc(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 2 + (k % 5), 0, Math.PI * 2); g.fill();
   }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  storefrontMatCache.set(key, t);
   return t;
 }
 
@@ -1040,7 +1039,6 @@ function makeHiddenInkMuralTex(variant = 0) {
     for (let r = 1; r <= 5; r++) { g.beginPath(); g.arc(256, 130, 48 + r * 26, 0, Math.PI * 2); g.stroke(); }
   }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  storefrontMatCache.set(key, t);
   return t;
 }
 
