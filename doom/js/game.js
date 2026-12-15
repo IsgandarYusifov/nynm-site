@@ -27,11 +27,15 @@ const IS_MOBILE = IS_COARSE_ONLY && Math.min(window.innerWidth, window.innerHeig
 function damp(cur, target, lambda, dt) {
   return cur + (target - cur) * (1 - Math.exp(-lambda * dt));
 }
-function dampAngle(cur, target, lambda, dt) {
+function dampAngle(cur, target, lambda, dt, maxTurnRate = 99) {
   let diff = target - cur;
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
-  return cur + diff * (1 - Math.exp(-lambda * dt));
+  if (Math.abs(diff) < 0.012) return cur;
+  const smoothStep = diff * (1 - Math.exp(-lambda * dt));
+  const cap = maxTurnRate * dt;
+  const clamped = Math.abs(smoothStep) > cap ? Math.sign(smoothStep) * cap : smoothStep;
+  return cur + clamped;
 }
 
 const SPAWN_PRESETS = {
@@ -2349,15 +2353,34 @@ function findSafeSpawnPos(x, z, radius = 1.2, minPlayerDist = 0, minEnemyDist = 
   return resolveCircleWallSlide(x, z, getTerrainHeight(x, z) + 0.55, clearMargin);
 }
 
-function pickPatrolWaypoint(homeX, homeZ, rad = 1.2) {
-  for (let tries = 0; tries < 10; tries++) {
+function isPathClear(x1, z1, x2, z2, rad = 1.0) {
+  const dist = Math.hypot(x2 - x1, z2 - z1);
+  if (dist < 0.5) return true;
+  const steps = Math.max(2, Math.ceil(dist / 2.2));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const x = x1 + (x2 - x1) * t;
+    const z = z1 + (z2 - z1) * t;
+    if (isBlocked(x, z, getTerrainHeight(x, z) + 0.55, rad + 0.35)) return false;
+  }
+  return true;
+}
+
+function pickPatrolWaypoint(homeX, homeZ, rad = 1.2, curX = homeX, curZ = homeZ) {
+  for (let tries = 0; tries < 16; tries++) {
     const a = Math.random() * Math.PI * 2;
     const d = 8 + Math.random() * 14;
-    const tx = Math.max(-WORLD_HALF + 10, Math.min(WORLD_HALF - 10, homeX + Math.cos(a) * d));
-    const tz = Math.max(-WORLD_HALF + 10, Math.min(WORLD_HALF - 10, homeZ + Math.sin(a) * d));
-    if (!isBlocked(tx, tz, getTerrainHeight(tx, tz) + 0.55, rad + 0.6)) return [tx, tz];
+    const anchorX = tries < 10 ? curX : homeX;
+    const anchorZ = tries < 10 ? curZ : homeZ;
+    const tx = Math.max(-WORLD_HALF + 12, Math.min(WORLD_HALF - 12, anchorX + Math.cos(a) * d));
+    const tz = Math.max(-WORLD_HALF + 12, Math.min(WORLD_HALF - 12, anchorZ + Math.sin(a) * d));
+    if (Math.hypot(tx - homeX, tz - homeZ) > 36) continue;
+    if (Math.hypot(tx, tz) < 22) continue; // Keep roaming patrols clear of Gregor's central plaza
+    if (isBlocked(tx, tz, getTerrainHeight(tx, tz) + 0.55, rad + 1.1)) continue;
+    if (!isPathClear(curX, curZ, tx, tz, rad)) continue;
+    return [tx, tz];
   }
-  return [homeX, homeZ];
+  return [curX, curZ];
 }
 
 function spawnEnemy(kind, x, z, isBoss = false) {
@@ -2404,11 +2427,14 @@ function spawnEnemy(kind, x, z, isBoss = false) {
     }
   });
 
-  const [patX, patZ] = pickPatrolWaypoint(x, z, d.radius);
+  const [patX, patZ] = pickPatrolWaypoint(x, z, d.radius, x, z);
+  const initYaw = Math.atan2(patX - x, patZ - z) + Math.PI;
+  root.rotation.y = (Math.hypot(patX - x, patZ - z) > 0.5) ? initYaw : (Math.random() * Math.PI * 2);
   const en = {
-    ...d, kind, isBoss, maxHp: d.hp, x, y, z, vx: 0, vz: 0, root, mesh, tintMeshes, lodPhase: (Math.random() * 3) | 0,
-    slotAng: (Math.random() - 0.5) * 1.15,
-    homeX: x, homeZ: z, patrolX: patX, patrolZ: patZ, patrolWait: Math.random() * 1.6,
+    ...d, kind, isBoss, maxHp: d.hp, x, y, z, vx: 0, vz: 0, moveVx: 0, moveVz: 0, actualSpeed: 0,
+    root, mesh, tintMeshes, lodPhase: (Math.random() * 3) | 0,
+    slotAng: (Math.random() - 0.5) * 0.36, avoidSide: Math.random() < 0.5 ? 1 : -1, avoidLockT: 0,
+    homeX: x, homeZ: z, patrolX: patX, patrolZ: patZ, patrolWait: 0.6 + Math.random() * 1.8, patrolTimer: 6.0,
     alerted: isBoss || kind === 'sisyphus' || kind === 'dark_wojak', stuckT: 0, lastX: x, lastZ: z,
     squash: 1.0, squashVel: 0.0, trailT: 0,
     boulderThrowCD: 4.5, boulderWindupT: 0, boulderTeleRing: null, boulderReformT: 0,
@@ -2727,57 +2753,104 @@ function resolveCircleWallSlide(x, z, curY = 0, radius = 0.65) {
 }
 
 function steerMoveAroundWalls(e, desiredVx, desiredVz, dt, rad = 0.95) {
-  // Always eject first if an entity ever overlaps any collider edge!
+  // Always eject cleanly first if overlapping any collider edge
   const [ex, ez] = resolveCircleWallSlide(e.x, e.z, e.y + 0.6, rad);
   e.x = ex; e.z = ez;
 
   const spd = Math.hypot(desiredVx, desiredVz);
-  if (spd < 0.05) return;
+  if (spd < 0.12) {
+    e.moveVx = damp(e.moveVx || 0, 0, 12, dt);
+    e.moveVz = damp(e.moveVz || 0, 0, 12, dt);
+    return false;
+  }
+
+  if (e.avoidLockT > 0) e.avoidLockT = Math.max(0, e.avoidLockT - dt);
   const baseAng = Math.atan2(desiredVz, desiredVx);
-  const lookDist = Math.max(rad * 1.45 + 1.0, spd * dt * 5.0);
-  const side = e.avoidSide || (e.flank >= 0 ? 1 : -1);
-  const testOffsets = [0, side * 0.45, -side * 0.45, side * 0.95, -side * 0.95, side * 1.45, -side * 1.45, side * 2.0, -side * 2.0, side * 2.55, -side * 2.55];
+  const lookDist = Math.max(rad * 1.55 + 1.25, spd * dt * 6.0);
+  const side = e.avoidSide || 1;
+
+  // Test straight ahead first; if blocked, COMMIT to the locked avoidSide (prevents left-right wall-dance spinning!)
+  const probeClear = (ang, distM) => {
+    const tx = e.x + Math.cos(ang) * distM;
+    const tz = e.z + Math.sin(ang) * distM;
+    const mx = e.x + Math.cos(ang) * (distM * 0.5);
+    const mz = e.z + Math.sin(ang) * (distM * 0.5);
+    return !isBlocked(mx, mz, e.y + 0.6, rad) && !isBlocked(tx, tz, e.y + 0.6, rad);
+  };
 
   let chosenAng = null;
-  for (let i = 0; i < testOffsets.length; i++) {
-    const a = baseAng + testOffsets[i];
-    const tx = e.x + Math.cos(a) * lookDist;
-    const tz = e.z + Math.sin(a) * lookDist;
-    const stepX = e.x + Math.cos(a) * spd * dt;
-    const stepZ = e.z + Math.sin(a) * spd * dt;
-    if (!isBlocked(tx, tz, e.y + 0.6, rad) && !isBlocked(stepX, stepZ, e.y + 0.6, rad)) {
-      chosenAng = a;
-      if (i > 0) e.avoidSide = testOffsets[i] >= 0 ? 1 : -1;
-      break;
+  if (probeClear(baseAng, lookDist)) {
+    chosenAng = baseAng;
+  } else {
+    // Check committed side first (0.45..1.75 rad) so entity smoothly arcs around corners without oscillating!
+    const primaryAngles = [side * 0.45, side * 0.90, side * 1.35, side * 1.75];
+    for (let i = 0; i < primaryAngles.length; i++) {
+      if (probeClear(baseAng + primaryAngles[i], lookDist)) {
+        chosenAng = baseAng + primaryAngles[i];
+        if (e.avoidLockT <= 0) e.avoidLockT = 1.25;
+        break;
+      }
+    }
+    // Only consider opposite side if committed side is completely blocked AND lock has expired (or dead-end)
+    if (chosenAng === null) {
+      const oppAngles = [-side * 0.50, -side * 1.00, -side * 1.50];
+      for (let i = 0; i < oppAngles.length; i++) {
+        if (probeClear(baseAng + oppAngles[i], lookDist)) {
+          chosenAng = baseAng + oppAngles[i];
+          e.avoidSide = -side;
+          e.avoidLockT = 1.55;
+          break;
+        }
+      }
     }
   }
+
+  let targetVx = 0, targetVz = 0;
   if (chosenAng !== null) {
-    const [nx, nz] = resolveCircleWallSlide(e.x + Math.cos(chosenAng) * spd * dt, e.z + Math.sin(chosenAng) * spd * dt, e.y + 0.6, rad);
-    e.x = nx; e.z = nz;
+    targetVx = Math.cos(chosenAng) * spd;
+    targetVz = Math.sin(chosenAng) * spd;
   } else {
-    // Fallback slide along perpendicular tangent + flip side so bosses never freeze on corners!
-    e.avoidSide = -side;
-    const escA = baseAng + side * (Math.PI * 0.65);
-    const [nx, nz] = resolveCircleWallSlide(e.x + Math.cos(escA) * spd * dt * 0.85, e.z + Math.sin(escA) * spd * dt * 0.85, e.y + 0.6, rad);
-    e.x = nx; e.z = nz;
+    // Deep corner pocket: probe 8 cardinal directions for widest open exit without flipping wildly
+    let bestA = baseAng + Math.PI;
+    let bestScore = -1;
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      let score = 0;
+      if (!isBlocked(e.x + Math.cos(a) * (rad + 1.2), e.z + Math.sin(a) * (rad + 1.2), e.y + 0.6, rad)) score += 1;
+      if (!isBlocked(e.x + Math.cos(a) * (rad + 3.0), e.z + Math.sin(a) * (rad + 3.0), e.y + 0.6, rad)) score += 2;
+      if (score > bestScore) { bestScore = score; bestA = a; }
+    }
+    targetVx = Math.cos(bestA) * spd * 0.75;
+    targetVz = Math.sin(bestA) * spd * 0.75;
+    e.avoidLockT = 1.6;
   }
 
-  // Anti-stuck watchdog: if trying to move for >1.1s without net progress, bounce cleanly onto open avenue!
+  // Smooth velocity inertia prevents sudden 180-degree jitter snaps!
+  e.moveVx = damp(e.moveVx || 0, targetVx, 8.5, dt);
+  e.moveVz = damp(e.moveVz || 0, targetVz, 8.5, dt);
+
+  const [nx, nz] = resolveCircleWallSlide(e.x + e.moveVx * dt, e.z + e.moveVz * dt, e.y + 0.6, rad);
+  e.x = nx; e.z = nz;
+
+  // Anti-stuck watchdog: if no real progress after 1.1s, cleanly redirect onto open space (or repick patrol)
   e.stuckT = (e.stuckT || 0) + dt;
   if (e.stuckT >= 1.1) {
     const moved = Math.hypot(e.x - (e.lastX ?? e.x), e.z - (e.lastZ ?? e.z));
-    if (moved < 0.45) {
+    if (moved < 0.55) {
       e.avoidSide = -(e.avoidSide || 1);
-      const [ux, uz] = findSafeSpawnPos(e.x + Math.cos(baseAng + Math.PI * 0.6) * 2.4, e.z + Math.sin(baseAng + Math.PI * 0.6) * 2.4, rad);
-      e.x = ux; e.z = uz;
-      if (e.kind === 'sisyphus') e.roamAng += Math.PI * 0.72;
-      else {
-        const [px, pz] = pickPatrolWaypoint(e.homeX || e.x, e.homeZ || e.z, rad);
-        e.patrolX = px; e.patrolZ = pz;
+      e.avoidLockT = 1.6;
+      if (!e.alerted) {
+        const [px, pz] = pickPatrolWaypoint(e.homeX || e.x, e.homeZ || e.z, rad, e.x, e.z);
+        e.patrolX = px; e.patrolZ = pz; e.patrolWait = 1.2; e.patrolTimer = 6.0;
+        e.moveVx = 0; e.moveVz = 0;
+      } else {
+        const [ux, uz] = findSafeSpawnPos(e.x + Math.cos(baseAng + e.avoidSide * 1.1) * 2.2, e.z + Math.sin(baseAng + e.avoidSide * 1.1) * 2.2, rad);
+        e.x = ux; e.z = uz;
       }
     }
     e.lastX = e.x; e.lastZ = e.z; e.stuckT = 0;
   }
+  return chosenAng !== null;
 }
 
 function isBlocked(wx, wz, curY = 0, radius = 0.62) {
@@ -4438,7 +4511,7 @@ function damageEnemy(enemy, dmg, bypassShield = false, isNagaFang = false) {
   if (enemy.kind === 'sisyphus' && !bypassShield && enemy.spinStunT <= 0) {
     const toPx = state.px - enemy.x, toPz = state.pz - enemy.z;
     const toLen = Math.hypot(toPx, toPz) || 1;
-    const fwdX = Math.cos(enemy.roamAng), fwdZ = Math.sin(enemy.roamAng);
+    const fwdX = -Math.sin(enemy.root.rotation.y), fwdZ = -Math.cos(enemy.root.rotation.y);
     const frontDot = (toPx * fwdX + toPz * fwdZ) / toLen;
     if (frontDot > 0.42) {
       dmg = Math.max(2, Math.round(dmg * 0.30));
@@ -4659,10 +4732,13 @@ function poseEnemy3D(e, dt) {
   if (j.gearR) j.gearR.rotation.x -= dt * 4.5;
   if (j.hammer) j.hammer.rotation.y = damp(j.hammer.rotation.y, Math.sin(t * 24) * (e.aiState === 'TELEGRAPH' ? 0.95 : 0.42), 18, dt);
   if (j.wires) j.wires.rotation.z = Math.sin(t * 5.2) * 0.08;
+  const realSpd = e.actualSpeed || 0;
   if (j.ringPivot) {
-    const rollSpd = e.aiState === 'CHASE' ? 8.6 : (e.aiState === 'PATROL' ? 4.2 : 1.4);
-    j.ringPivot.rotation.x -= dt * rollSpd;
-    e.root.position.y = e.y + (e.aiState === 'CHASE' ? Math.abs(Math.sin(t * 9.0)) * 0.08 : 0);
+    // Roll strictly proportional to actual forward ground speed (ZERO spinning in place when idle or stopped!)
+    if (realSpd > 0.25 && e.aiState !== 'STAGGER') {
+      j.ringPivot.rotation.x -= dt * Math.min(9.0, realSpd * 1.12);
+    }
+    e.root.position.y = e.y + (realSpd > 1.2 ? Math.abs(Math.sin(t * 9.0)) * 0.07 : 0);
     return;
   }
   if (j.boulderPivot) {
@@ -4676,11 +4752,12 @@ function poseEnemy3D(e, dt) {
     const windup = e.aiState === 'BOULDER_WINDUP';
     const targetBPosY = windup ? 1.55 : 0.0;
     j.boulderPivot.position.y = damp(j.boulderPivot.position.y, targetBPosY, 12, dt);
-    j.boulderPivot.rotation.x -= dt * (windup ? 6.5 : (e.aiState === 'CHASE' ? 3.8 : 1.9));
+    if (windup) j.boulderPivot.rotation.x -= dt * 3.8;
+    else if (realSpd > 0.25) j.boulderPivot.rotation.x -= dt * Math.min(4.8, realSpd * 0.72);
   }
 
-  // Smoothly blend limb targets across all states (Anticipation -> Follow-Through -> Recovery!)
-  const moving = e.aiState === 'CHASE' || e.aiState === 'PATROL';
+  // Smoothly blend limb targets across all states — grounded to actual movement speed (no treadmill running in place!)
+  const moving = (e.aiState === 'CHASE' || e.aiState === 'PATROL') && realSpd > 0.55;
   const freq = e.aiState === 'PATROL' ? 4.6 : (e.kind === 'dark_wojak' ? 11.2 : (e.isBoss ? 5.8 : 8.6));
   const amp = e.aiState === 'PATROL' ? 0.52 : 1.0;
   const swing = moving ? Math.sin(t * freq) * amp : Math.sin(t * 2.2) * 0.09;
@@ -5654,12 +5731,13 @@ function loop(now) {
     if (!e.alive) { e.animT += dt; poseEnemy3D(e, dt); return; }
 
     const dx = state.px - e.x, dz = state.pz - e.z, dist = Math.hypot(dx, dz);
-    // Distance LOD: unalerted far patrolling mobs (>72m) update every 3rd frame with 3x step (visually identical, ~50% less AI CPU!)
-    if (!e.alerted && !e.isBoss && !e.miniBoss && dist > 72 && (e.lodPhase !== frameTick)) return;
-    const eDt = (!e.alerted && !e.isBoss && !e.miniBoss && dist > 72) ? Math.min(0.12, dt * 3) : dt;
-    const eSimDt = (!e.alerted && !e.isBoss && !e.miniBoss && dist > 72) ? Math.min(0.12, simDt * 3) : simDt;
+    // Distance LOD: unalerted far patrolling mobs (>95m) update every 3rd frame with 3x step
+    if (!e.alerted && !e.isBoss && !e.miniBoss && dist > 95 && (e.lodPhase !== frameTick)) return;
+    const eDt = (!e.alerted && !e.isBoss && !e.miniBoss && dist > 95) ? Math.min(0.12, dt * 3) : dt;
+    const eSimDt = (!e.alerted && !e.isBoss && !e.miniBoss && dist > 95) ? Math.min(0.12, simDt * 3) : simDt;
     e.animT += eDt;
 
+    const startX = e.x, startZ = e.z;
     const eRad = Math.max(0.95, e.radius * 0.88);
     if (Math.hypot(e.vx, e.vz) > 0.2) {
       const [kx, kz] = resolveCircleWallSlide(e.x + e.vx * eDt, e.z + e.vz * eDt, e.y + 0.6, eRad);
@@ -5667,30 +5745,35 @@ function loop(now) {
       e.vx *= 0.85; e.vz *= 0.85;
     }
 
-    // NAGA FANG Venom Stun: Enemy staggered/paralyzed in place with emerald venom sparks (NO buggy spinning!)
+    // NAGA FANG Venom Stun: Enemy staggered/paralyzed in place with emerald venom sparks (NO spinning!)
     if (e.spinStunT > 0) {
       e.spinStunT -= dt;
       e.aiState = 'STAGGER';
-      e.root.position.set(e.x + Math.sin(e.animT * 38) * 0.06, e.y, e.z);
+      e.moveVx = 0; e.moveVz = 0; e.actualSpeed = 0;
+      e.root.position.set(e.x + Math.sin(e.animT * 38) * 0.05, e.y, e.z);
       if (Math.random() < dt * 7) spawnInkBurst(e.x, e.y + e.h * 0.55, e.z, 0x22f068, 2, 3.5);
       poseEnemy3D(e, dt);
       return;
     }
 
-    // Territory Aggro & Leash: shrunk detection radius (20m Ouroboros / 22m standard) for smoother exploration & kiting!
+    // Territory Aggro & Leash: clean detection radius (20m Ouroboros / 22m standard) + clean de-aggro
     const losR = e.kind === 'ouroboros' ? 20 : (e.isBoss || e.miniBoss ? 34 : 22);
     const proxR = e.kind === 'ouroboros' ? 9 : 10;
     const sees = dist < losR && hasLOS(e.x, e.z, state.px, state.pz);
+    const wasAlerted = e.alerted;
     if (sees || dist < proxR || e.isBoss || e.kind === 'sisyphus') e.alerted = true;
     else if (!e.isBoss && !e.miniBoss && dist > 46) e.alerted = false;
+    if (wasAlerted && !e.alerted) {
+      const [npX, npZ] = pickPatrolWaypoint(e.homeX ?? e.x, e.homeZ ?? e.z, eRad, e.x, e.z);
+      e.patrolX = npX; e.patrolZ = npZ; e.patrolWait = 1.4; e.patrolTimer = 6.5;
+      e.moveVx = 0; e.moveVz = 0;
+    }
     if (e.alerted && dist < 44) activeEnemies += 1;
 
-    if (e.alerted) e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(dx, dz) + Math.PI, 12, dt);
-
-    // Smooth motion trails behind rolling Ouroboros & agile Dark Wojak!
-    if (e.kind === 'ouroboros' && e.aiState === 'CHASE') {
+    // Smooth motion trails behind moving Ouroboros & agile Dark Wojak!
+    if (e.kind === 'ouroboros' && e.aiState === 'CHASE' && (e.actualSpeed || 0) > 1.5) {
       e.trailT = (e.trailT || 0) - dt;
-      if (e.trailT <= 0) { e.trailT = 0.075; spawnMotionTrail(e.x, e.y + 1.0, e.z, 0.95, 0.95, 0.95, 0x161614, 0.24); }
+      if (e.trailT <= 0) { e.trailT = 0.085; spawnMotionTrail(e.x, e.y + 1.0, e.z, 0.95, 0.95, 0.95, 0x161614, 0.22); }
     }
     if (e.kind === 'dark_wojak' && Math.random() < dt * 12) {
       spawnMotionTrail(e.x, e.y + 1.4, e.z, 0.85, 1.8, 0.85, 0x6a0606, 0.24);
@@ -5740,10 +5823,19 @@ function loop(now) {
       window.DoomAudio?.setBossMode(true);
     }
 
+    let wantFacePlayer = false;
+    let didMoveIntent = false;
+
     e.atkCD = Math.max(0, e.atkCD - dt);
     if (e.aiState === 'STAGGER') {
-      e.stateT -= dt; if (e.stateT <= 0) e.aiState = 'CHASE';
+      e.stateT -= dt;
+      e.moveVx = damp(e.moveVx || 0, 0, 12, dt);
+      e.moveVz = damp(e.moveVz || 0, 0, 12, dt);
+      if (e.stateT <= 0) e.aiState = e.alerted ? 'CHASE' : 'IDLE';
     } else if (e.aiState === 'TELEGRAPH') {
+      wantFacePlayer = true;
+      e.moveVx = damp(e.moveVx || 0, 0, 14, dt);
+      e.moveVz = damp(e.moveVz || 0, 0, 14, dt);
       e.stateT -= dt;
       if (e.stateT <= 0) {
         e.aiState = 'ATTACK'; e.stateT = 0.22;
@@ -5755,7 +5847,7 @@ function loop(now) {
           }
         } else if (e.kind === 'bobo' && e.slamCycle % 2 === 1) {
           spawnBossShockwave(e.x, e.y, e.z);
-          e.chargeT = 0.85; // Explosive Bear Rush burst right after shockwave!
+          e.chargeT = 0.85;
           e.slamCycle += 1;
         } else if (!e.ranged && dist < 4.0) {
           let hitDmg = e.dmg;
@@ -5787,8 +5879,10 @@ function loop(now) {
       }
     } else if (e.aiState === 'BOULDER_WINDUP') {
       // Sisyphus Boulder Throw Telegraph Wind-Up!
+      wantFacePlayer = true;
+      e.moveVx = damp(e.moveVx || 0, 0, 14, dt);
+      e.moveVz = damp(e.moveVz || 0, 0, 14, dt);
       e.boulderWindupT -= simDt;
-      e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(dx, dz) + Math.PI, 10, dt);
       if (e.boulderTeleRing) {
         e.boulderTeleRing.position.set(e.x, e.y + 0.18, e.z);
         const pulse = 1.0 + Math.sin(e.animT * 24) * 0.14;
@@ -5802,8 +5896,10 @@ function loop(now) {
       }
     } else if (e.aiState === 'CANDLE_WINDUP') {
       // Dark Wojak 5-Second Red Candle Eruption Telegraph Wind-Up!
+      wantFacePlayer = true;
+      e.moveVx = damp(e.moveVx || 0, 0, 14, dt);
+      e.moveVz = damp(e.moveVz || 0, 0, 14, dt);
       e.redCandleWindupT -= simDt;
-      e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(dx, dz) + Math.PI, 14, dt);
       if (e.redCandleWindupT <= 0) {
         triggerRedCandleEruption(e);
         e.squash = 0.72; e.squashVel = 4.6;
@@ -5811,12 +5907,14 @@ function loop(now) {
         e.redCandleCD = 5.0; // Strictly every 5.0 seconds!
       }
     } else if (e.aiState === 'ATTACK') {
+      wantFacePlayer = true;
+      e.moveVx = damp(e.moveVx || 0, 0, 14, dt);
+      e.moveVz = damp(e.moveVz || 0, 0, 14, dt);
       e.stateT -= dt; if (e.stateT <= 0) e.aiState = 'CHASE';
     } else if (e.kind === 'sisyphus') {
-      e.aiState = 'CHASE';
+      // Reworked Sisyphus AI: clean hysteresis chase / clear-path patrol (ZERO wall-spin bug!)
       e.boulderThrowCD = Math.max(0, (e.boulderThrowCD ?? 4.5) - simDt);
       if (e.boulderThrowCD <= 0 && dist > 7.0 && dist < 48 && (!e.j.boulderPivot || e.j.boulderPivot.visible)) {
-        // Trigger Boulder Throw Super Attack anticipation!
         e.aiState = 'BOULDER_WINDUP';
         e.boulderWindupT = 0.85;
         e.squash = 0.82; e.squashVel = 2.6;
@@ -5829,17 +5927,36 @@ function loop(now) {
         levelGroup.add(ring);
         e.boulderTeleRing = ring;
         popKillText('SISYPHUS WINDING UP BOULDER!');
-      } else {
-        if (dist < 46) e.roamAng = Math.atan2(dz, dx);
-        else if (Math.random() < simDt * 0.40) e.roamAng += (Math.random() - 0.5) * 1.4;
-        const mx = Math.cos(e.roamAng) * e.speed, mz = Math.sin(e.roamAng) * e.speed;
-        const prevX = e.x, prevZ = e.z;
-        steerMoveAroundWalls(e, mx, mz, simDt, eRad);
-        if (Math.hypot(e.x - prevX, e.z - prevZ) < 0.025) e.roamAng += Math.PI * 0.62;
-        e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(e.x - prevX || mx, e.z - prevZ || mz) + Math.PI, 10, dt);
-        const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
-        e.y = damp(e.y, targetY, 16, simDt);
+      } else if (dist < 52) {
+        e.aiState = 'CHASE';
+        if (dist > 2.8) {
+          didMoveIntent = true;
+          const invD = 1 / Math.max(0.01, dist);
+          steerMoveAroundWalls(e, dx * invD * e.speed, dz * invD * e.speed, simDt, eRad);
+        } else {
+          e.moveVx = damp(e.moveVx || 0, 0, 12, simDt);
+          e.moveVz = damp(e.moveVz || 0, 0, 12, simDt);
+          wantFacePlayer = true;
+        }
+        e.y = damp(e.y, getWorldGroundHeight(e.x, e.z, e.y + 1.2), 16, simDt);
         if (dist < 3.4 && e.atkCD <= 0) { hurtPlayer(e.dmg); addTrauma(0.35); e.atkCD = 0.88; }
+      } else {
+        // Calm open-ground patrol when player is far away
+        const pdx = (e.patrolX ?? e.homeX) - e.x;
+        const pdz = (e.patrolZ ?? e.homeZ) - e.z;
+        const pdist = Math.hypot(pdx, pdz);
+        e.patrolTimer = (e.patrolTimer ?? 6.5) - simDt;
+        if (pdist < 3.0 || e.patrolTimer <= 0) {
+          const [npX, npZ] = pickPatrolWaypoint(e.homeX ?? e.x, e.homeZ ?? e.z, eRad, e.x, e.z);
+          e.patrolX = npX; e.patrolZ = npZ; e.patrolTimer = 7.0;
+          e.aiState = 'IDLE';
+        } else {
+          e.aiState = 'PATROL';
+          didMoveIntent = true;
+          const pSpd = e.speed * 0.65;
+          steerMoveAroundWalls(e, (pdx / pdist) * pSpd, (pdz / pdist) * pSpd, simDt, eRad);
+          e.y = damp(e.y, getWorldGroundHeight(e.x, e.z, e.y + 1.2), 14, simDt);
+        }
       }
     } else if (e.kind === 'dark_wojak') {
       // SECRET FINAL BOSS: DARK WOJAK — Agile Shadow Dashes + 5.0s Red Candle Eruption!
@@ -5859,12 +5976,18 @@ function loop(now) {
           e.squash = 1.28; e.squashVel = -4.2;
           spawnInkBurst(e.x, e.y + 1.4, e.z, 0x050505, 16, 8);
         }
-        let moveX = 0, moveZ = 0;
         if (e.chargeT > 0) e.chargeT -= simDt;
-        const ang = Math.atan2(dz, dx) + (dist > 5.5 ? e.flank * 0.65 : 0);
+        const fan = dist > 7.0 ? Math.max(-0.24, Math.min(0.24, e.flank * 0.38)) : 0;
+        const ang = Math.atan2(dz, dx) + fan;
         const spd = e.chargeT > 0 ? 19.5 : e.speed;
-        if (dist > 2.5 || e.chargeT > 0) { moveX = Math.cos(ang) * spd; moveZ = Math.sin(ang) * spd; }
-        steerMoveAroundWalls(e, moveX, moveZ, simDt, eRad);
+        if (dist > 2.6 || e.chargeT > 0) {
+          didMoveIntent = true;
+          steerMoveAroundWalls(e, Math.cos(ang) * spd, Math.sin(ang) * spd, simDt, eRad);
+        } else {
+          e.moveVx = damp(e.moveVx || 0, 0, 12, simDt);
+          e.moveVz = damp(e.moveVz || 0, 0, 12, simDt);
+          wantFacePlayer = true;
+        }
         e.y = damp(e.y, getWorldGroundHeight(e.x, e.z, e.y + 1.2), 18, simDt);
         if (e.atkCD <= 0) {
           if (dist < 4.2) {
@@ -5877,88 +6000,137 @@ function loop(now) {
       }
     } else if (e.alerted) {
       e.aiState = 'CHASE';
-      const stopD = (e.kind === 'bobo' && e.phase2) ? 2.6 : (e.ranged ? 12.5 : 2.6);
-      let moveX = 0, moveZ = 0;
+      const stopD = (e.kind === 'bobo' && e.phase2) ? 2.6 : (e.ranged ? 12.5 : 2.5);
       if (e.chargeT > 0) e.chargeT -= simDt;
-      if (dist > stopD || e.chargeT > 0) {
-        // Fan out into tactical flanking arcs around Wojak so mobs never clump into a single pile!
-        const flankArc = dist > 5.5 ? (e.flank + (e.slotAng || 0) * 0.45) : (e.slotAng || 0) * 0.25;
-        const ang = Math.atan2(dz, dx) + flankArc;
+      const shouldAdvance = (e.ranged ? (dist > stopD || !sees) : (dist > stopD)) || e.chargeT > 0;
+      if (shouldAdvance) {
+        didMoveIntent = true;
+        // Subtle lateral fan-out (max ~10 deg) so mobs spread cleanly without EVER orbiting in circles!
+        const fanArc = dist > 7.5 ? Math.max(-0.18, Math.min(0.18, (e.slotAng || 0) * 0.5)) : 0;
+        const ang = Math.atan2(dz, dx) + fanArc;
         const spd = e.chargeT > 0 ? 11.2 : ((e.kind === 'bobo' && e.phase2) ? e.speed * 1.2 : e.speed);
-        moveX += Math.cos(ang) * spd; moveZ += Math.sin(ang) * spd;
-      }
-      for (let oi = 0; oi < state.enemies.length; oi++) {
-        const o = state.enemies[oi];
-        if (o === e || !o.alive) continue;
-        const sx = e.x - o.x, sz = e.z - o.z;
-        const sepR = e.radius + o.radius + 2.4;
-        const d2 = sx * sx + sz * sz;
-        if (d2 > 0.0001 && d2 < sepR * sepR) {
-          const sd = Math.sqrt(d2);
-          const push = (1 - sd / sepR) * 9.5;
-          moveX += (sx / sd) * push; moveZ += (sz / sd) * push;
+        let moveX = Math.cos(ang) * spd, moveZ = Math.sin(ang) * spd;
+
+        // Gentle neighbor separation strictly capped below 42% of mob speed (prevents ping-pong & wall flinging!)
+        let sepX = 0, sepZ = 0;
+        for (let oi = 0; oi < state.enemies.length; oi++) {
+          const o = state.enemies[oi];
+          if (o === e || !o.alive) continue;
+          const sx = e.x - o.x, sz = e.z - o.z;
+          const sepR = e.radius + o.radius + 1.5;
+          const d2 = sx * sx + sz * sz;
+          if (d2 > 0.001 && d2 < sepR * sepR) {
+            const sd = Math.sqrt(d2);
+            const w = (1 - sd / sepR) * 3.5;
+            sepX += (sx / sd) * w; sepZ += (sz / sd) * w;
+          }
         }
+        const sepMag = Math.hypot(sepX, sepZ);
+        const maxSep = spd * 0.42;
+        if (sepMag > maxSep) { sepX = (sepX / sepMag) * maxSep; sepZ = (sepZ / sepMag) * maxSep; }
+        moveX += sepX; moveZ += sepZ;
+
+        steerMoveAroundWalls(e, moveX, moveZ, simDt, eRad);
+      } else {
+        // Planted combat stance at ideal attack distance — calm aim, zero fidgeting!
+        e.moveVx = damp(e.moveVx || 0, 0, 12, simDt);
+        e.moveVz = damp(e.moveVz || 0, 0, 12, simDt);
+        wantFacePlayer = true;
       }
-      steerMoveAroundWalls(e, moveX, moveZ, simDt, eRad);
-      const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
-      e.y = damp(e.y, targetY, 16, simDt);
+      e.y = damp(e.y, getWorldGroundHeight(e.x, e.z, e.y + 1.2), 16, simDt);
 
       if (e.atkCD <= 0 && ((e.ranged && sees) || (!e.ranged && dist < 3.8))) {
         e.aiState = 'TELEGRAPH'; e.stateT = e.teleDur;
       }
     } else {
-      // Organic District Patrol WITH personal-space steering (mobs never merge/clump while roaming!)
+      // Reworked Clear-Path Patrol: walks calmly to unobstructed waypoints, pauses naturally, NEVER orbits or spins!
       if (e.patrolWait > 0) {
         e.patrolWait -= eSimDt;
         e.aiState = 'IDLE';
+        e.moveVx = damp(e.moveVx || 0, 0, 10, eSimDt);
+        e.moveVz = damp(e.moveVz || 0, 0, 10, eSimDt);
       } else {
         const pdx = (e.patrolX ?? e.homeX) - e.x;
         const pdz = (e.patrolZ ?? e.homeZ) - e.z;
         const pdist = Math.hypot(pdx, pdz);
-        if (pdist < 2.2) {
-          const [npX, npZ] = pickPatrolWaypoint(e.homeX ?? e.x, e.homeZ ?? e.z, eRad);
+        e.patrolTimer = (e.patrolTimer ?? 6.5) - eSimDt;
+        if (pdist < 2.6 || e.patrolTimer <= 0) {
+          const [npX, npZ] = pickPatrolWaypoint(e.homeX ?? e.x, e.homeZ ?? e.z, eRad, e.x, e.z);
           e.patrolX = npX; e.patrolZ = npZ;
-          e.patrolWait = 1.0 + Math.random() * 2.2;
+          e.patrolWait = 1.6 + Math.random() * 2.4;
+          e.patrolTimer = 6.5;
           e.aiState = 'IDLE';
+          e.moveVx = 0; e.moveVz = 0;
         } else {
           e.aiState = 'PATROL';
-          const pSpd = e.speed * 0.44;
+          didMoveIntent = true;
+          const pSpd = e.speed * 0.42;
           let mx = (pdx / pdist) * pSpd, mz = (pdz / pdist) * pSpd;
+          let sepX = 0, sepZ = 0;
           for (let oi = 0; oi < state.enemies.length; oi++) {
             const o = state.enemies[oi];
             if (o === e || !o.alive) continue;
             const sx = e.x - o.x, sz = e.z - o.z;
-            const sepR = e.radius + o.radius + 3.0;
+            const sepR = e.radius + o.radius + 1.8;
             const d2 = sx * sx + sz * sz;
-            if (d2 > 0.0001 && d2 < sepR * sepR) {
+            if (d2 > 0.001 && d2 < sepR * sepR) {
               const sd = Math.sqrt(d2);
-              const push = (1 - sd / sepR) * 6.5;
-              mx += (sx / sd) * push; mz += (sz / sd) * push;
+              const w = (1 - sd / sepR) * 2.2;
+              sepX += (sx / sd) * w; sepZ += (sz / sd) * w;
             }
           }
-          steerMoveAroundWalls(e, mx, mz, eSimDt, eRad);
-          e.root.rotation.y = dampAngle(e.root.rotation.y, Math.atan2(pdx, pdz) + Math.PI, 6, eDt);
-          const targetY = getWorldGroundHeight(e.x, e.z, e.y + 1.2);
-          e.y = damp(e.y, targetY, 14, eSimDt);
+          const sepMag = Math.hypot(sepX, sepZ);
+          const maxSep = pSpd * 0.35;
+          if (sepMag > maxSep) { sepX = (sepX / sepMag) * maxSep; sepZ = (sepZ / sepMag) * maxSep; }
+          mx += sepX; mz += sepZ;
+
+          const clearStep = steerMoveAroundWalls(e, mx, mz, eSimDt, eRad);
+          if (!clearStep) {
+            // Immediately drop blocked patrol leg into calm IDLE + new clear waypoint instead of fighting walls!
+            const [npX, npZ] = pickPatrolWaypoint(e.homeX ?? e.x, e.homeZ ?? e.z, eRad, e.x, e.z);
+            e.patrolX = npX; e.patrolZ = npZ;
+            e.patrolWait = 1.4 + Math.random() * 1.6;
+            e.patrolTimer = 6.5;
+            e.moveVx = 0; e.moveVz = 0;
+          }
+          e.y = damp(e.y, getWorldGroundHeight(e.x, e.z, e.y + 1.2), 14, eSimDt);
         }
       }
     }
 
-    // Hard Anti-Clump Pushout: guarantees NO two enemies ever clip or stick inside each other!
+    // Gentle Physical Overlap Guard (only if two hitboxes physically touch; deterministic, zero jitter!)
     for (let oi = 0; oi < state.enemies.length; oi++) {
       const o = state.enemies[oi];
       if (o === e || !o.alive) continue;
       const sx = e.x - o.x, sz = e.z - o.z;
-      const minSep = e.radius + o.radius + 1.05;
+      const minSep = e.radius + o.radius + 0.35;
       const d2 = sx * sx + sz * sz;
       if (d2 < minSep * minSep) {
-        const sd = Math.sqrt(d2) || 0.01;
-        const overlap = (minSep - sd) * 0.42;
-        const nx = (sd > 0.02 ? sx / sd : Math.cos(e.animT)) * overlap;
-        const nz = (sd > 0.02 ? sz / sd : Math.sin(e.animT)) * overlap;
+        const sd = Math.sqrt(d2);
+        const overlap = (minSep - sd) * 0.28;
+        const nx = (sd > 0.02 ? sx / sd : (e.avoidSide || 1)) * overlap;
+        const nz = (sd > 0.02 ? sz / sd : 0) * overlap;
         const [rx, rz] = resolveCircleWallSlide(e.x + nx, e.z + nz, e.y + 0.6, eRad);
         e.x = rx; e.z = rz;
       }
+    }
+
+    // Measure actual ground speed & apply SINGLE-SOURCE capped heading (mathematically IMPOSSIBLE to spin!)
+    const stepDist = Math.hypot(e.x - startX, e.z - startZ);
+    const rawSpd = stepDist / Math.max(0.001, eDt);
+    e.actualSpeed = damp(e.actualSpeed || 0, rawSpd, 10, eDt);
+
+    let targetYaw = null;
+    const maxTurn = (e.isBoss || e.kind === 'dark_wojak') ? 7.5 : 5.5;
+    if (wantFacePlayer && dist > 0.75) {
+      targetYaw = Math.atan2(dx, dz) + Math.PI;
+    } else if (e.alerted && sees && dist > 0.75 && dist < 16 && e.kind !== 'sisyphus') {
+      targetYaw = Math.atan2(dx, dz) + Math.PI;
+    } else if (didMoveIntent && Math.hypot(e.moveVx || 0, e.moveVz || 0) > 0.75 && e.actualSpeed > 0.45) {
+      targetYaw = Math.atan2(e.moveVx, e.moveVz) + Math.PI;
+    }
+    if (targetYaw !== null) {
+      e.root.rotation.y = dampAngle(e.root.rotation.y, targetYaw, 8.5, eDt, maxTurn);
     }
 
     e.root.position.x = e.x; e.root.position.z = e.z;
