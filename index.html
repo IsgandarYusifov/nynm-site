@@ -10,10 +10,10 @@
   <meta property="og:type" content="website" />
   <meta property="og:title" content="New Year, New Me." />
   <meta property="og:description" content="The biggest reset on earth. Leave 2026 behind." />
-  <meta property="og:image" content="assets/103_wojak_nynm_banner_mirror_dawn.jpg" />
+  <meta property="og:image" content="assets/155_clean_rooftop_skyline_final.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:site" content="@newyearnewmeX_" />
-  <meta name="twitter:image" content="assets/103_wojak_nynm_banner_mirror_dawn.jpg" />
+  <meta name="twitter:image" content="assets/155_clean_rooftop_skyline_final.png" />
   <link rel="icon" type="image/jpeg" href="assets/102_wojak_nynm_pfp_emblem.jpg" />
 
   <!-- True Editorial & Athletic Typography: Archivo Heavy + Instrument Serif Italic + DM Sans -->
@@ -21,18 +21,15 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,700;1,9..40,400&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
 
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=4" />
 </head>
 <body>
-  <!-- Custom Subtle Magnetic Cursor (Desktop Only) -->
-  <div class="cursor-dot" id="cursorDot" aria-hidden="true"><span id="cursorText"></span></div>
-
-  <!-- Crisp Black Cinema Curtain Preloader (0.6s) -->
+  <!-- Crisp Black Cinema Curtain Preloader (0.55s) -->
   <div class="curtain" id="curtain" aria-hidden="true">
     <div class="curtain-word">New Year, <i>New Me.</i></div>
   </div>
 
-  <!-- Razor-Minimal Top Navigation (Zero pills, zero dots, zero chrome) -->
+  <!-- Clean Minimal Top Navigation (subtle frosted dark, zero blend inversion) -->
   <header class="topbar" id="topbar">
     <a href="#top" class="tb-brand">
       <img src="assets/102_wojak_nynm_pfp_emblem.jpg" alt="NYNM" />
@@ -41,14 +38,14 @@
 
     <nav class="tb-nav" aria-label="Main Navigation">
       <a href="#story" class="link-line">Story</a>
-      <a href="#pact" class="link-line">2027 Pact</a>
+      <a href="#rules" class="link-line">Rules</a>
+      <a href="#pact" class="link-line">Day 1 Pact</a>
       <a href="#archive" class="link-line">Archive</a>
-      <a href="doom/index.html" class="link-line">Play Purge 2026</a>
       <button type="button" class="link-line tb-btn-link" id="openMemeStudioNavBtn">Meme Studio</button>
+      <a href="doom/index.html" class="link-line">Play Game</a>
     </nav>
 
     <div class="tb-actions">
-      <button type="button" class="link-line tb-btn-link" id="soundToggle" aria-pressed="false">Sound off</button>
       <a href="https://x.com/newyearnewmeX_" target="_blank" rel="noopener noreferrer" class="link-line">X ↗</a>
       <a href="https://t.me/Newyear_new_me" target="_blank" rel="noopener noreferrer" class="link-line">Telegram ↗</a>
     </div>
@@ -60,8 +57,7 @@
          ================================================================= -->
     <section class="hero" id="hero">
       <div class="hero-canvas" aria-hidden="true">
-        <img src="assets/103_wojak_nynm_banner_mirror_dawn.jpg" alt="" class="hero-img" id="heroImg" />
-        <div class="hero-spotlight" id="heroSpotlight"></div>
+        <img src="assets/155_clean_rooftop_skyline_final.png" alt="" class="hero-img" id="heroImg" />
         <div class="hero-shade"></div>
       </div>
 
@@ -71,68 +67,65 @@
             <span class="clip-line"><span class="rise">New Year,</span></span>
             <span class="clip-line"><span class="rise"><i>New Me.</i></span></span>
           </h1>
-        </div>
-
-        <div class="hero-meta-col">
           <p class="hero-lead">
-            Half comedy. Half dead serious.<br />
-            The one quiet promise everyone on earth makes at the exact same moment, to drop the old version and start over.
+            Everyone promises to change at midnight.<br />
+            This time we actually do.
           </p>
           <div class="hero-links">
-            <a href="#pact" class="cta-wipe" data-cursor="GO"><span>Make your 2027 pact</span><i aria-hidden="true">→</i></a>
-            <a href="#story" class="cta-editorial">Watch the story ↓</a>
+            <a href="#pact" class="cta-pill"><span>Start Day 1</span><i aria-hidden="true">→</i></a>
+            <a href="doom/index.html" class="cta-plain">Play Game <i aria-hidden="true">↗</i></a>
+            <a href="https://t.me/Newyear_new_me" target="_blank" rel="noopener noreferrer" class="cta-plain">Join Telegram <i aria-hidden="true">↗</i></a>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- =================================================================
-         KINETIC SPLIT-TYPE TRANSITION (LOCOMOTIVE / NIKE CAMPAIGN MOMENT)
-         ================================================================= -->
-    <section class="kinetic-band" id="story">
-      <div class="kinetic-inner">
-        <div class="k-row" id="kRow1">EVERYONE CARRIES</div>
-        <div class="k-row is-serif" id="kRow2"><i>an old version</i></div>
-        <div class="k-row" id="kRow3">OF THEMSELVES.</div>
+    <!-- Thin, sharp, calm movement marquee -->
+    <div class="mv-marquee" aria-hidden="true">
+      <div class="mv-track">
+        <span>NEW YEAR, NEW ME.</span><span>/</span>
+        <span>LEAVE 2026 BEHIND.</span><span>/</span>
+        <span>DAY ONE, NOT ONE DAY.</span><span>/</span>
+        <span>START OVER.</span><span>/</span>
+        <span>NEW YEAR, NEW ME.</span><span>/</span>
+        <span>LEAVE 2026 BEHIND.</span><span>/</span>
+        <span>DAY ONE, NOT ONE DAY.</span><span>/</span>
+        <span>START OVER.</span><span>/</span>
       </div>
-    </section>
+    </div>
 
     <!-- =================================================================
-         EDITORIAL CINEMA CHAPTERS — FULL-CONTRAST CURTAIN REVEALS
+         EDITORIAL CINEMA CHAPTERS — PURE VISUALS, ZERO SLOP
          ================================================================= -->
-    <section class="chapters">
+    <section class="chapters" id="story">
       <!-- Chapter 1 -->
       <article class="chapter">
         <div class="chapter-media" data-curtain>
-          <img src="assets/04_taking_out_bad_habits.jpg" alt="Leaving old habits behind" loading="lazy" />
+          <img src="assets/142_ht_crosswalk_opposite.jpg" alt="Walking the other way" loading="lazy" />
         </div>
         <div class="chapter-text">
           <span class="ch-num">01</span>
-          <h2>Leave the weight<br /><i>in 2026.</i></h2>
-          <p>
-            Twelve months of hesitation, late-night scrolling, and excuses pushed to next Monday. You do not need permission to put the bag down and walk away.
-          </p>
+          <h2>Walk the<br /><i>other way.</i></h2>
+          <p>Most people are back in the same routine by January 2.</p>
         </div>
       </article>
 
       <!-- Chapter 2 (Reversed Editorial Rhythm) -->
       <article class="chapter is-reverse">
-        <div class="chapter-media" data-curtain>
-          <img src="assets/13_wojak_mirror_reset.jpg" alt="Looking forward into a new start" loading="lazy" />
+        <div class="chapter-media is-square" data-curtain>
+          <img src="assets/140_ht_breaking_stone_baroque.jpg" alt="Drop the old version" loading="lazy" />
         </div>
         <div class="chapter-text">
           <span class="ch-num">02</span>
-          <h2>No noise.<br /><i>Just standards.</i></h2>
-          <p>
-            You laugh at who you were last year, then you look in the mirror and mean it. Real motivation is quiet, sharp, and shows up long after January 1.
-          </p>
+          <h2>Drop the<br /><i>old version.</i></h2>
+          <p>Keep the discipline. Leave everything else in 2026.</p>
         </div>
       </article>
 
       <!-- Chapter 3 (Full-Bleed Widescreen Finale Plate) -->
       <article class="chapter-wide">
         <div class="wide-media" data-curtain>
-          <img src="assets/99_nynm_jan1_2027_crowd_march.jpg" alt="The whole world starting over" loading="lazy" />
+          <img src="assets/151_hero_cult_gathering.jpg" alt="Hundreds in white cone hats facing the dawn" loading="lazy" />
           <div class="wide-overlay">
             <h2>One midnight.<br /><i>Everyone starts over.</i></h2>
           </div>
@@ -141,12 +134,30 @@
     </section>
 
     <!-- =================================================================
-         THE 2027 PACT — INTERACTIVE "MAKE IT COUNT" WALL & B&W POSTER
+         THE #NYNM RULES — SHORT, STARK, CULT-READY
+         ================================================================= -->
+    <section class="rules-section" id="rules">
+      <div class="rules-inner">
+        <div class="rules-head">
+          <h2>The <i>#NYNM</i><br />Rules.</h2>
+          <p>One hashtag. Starting January 1. Prove you didn&apos;t quit.</p>
+        </div>
+        <ol class="rules-list">
+          <li><span>01</span><strong>Start on January 1.</strong></li>
+          <li><span>02</span><strong>Post your proof with #NYNM.</strong></li>
+          <li><span>03</span><strong>Black &amp; white. Keep it real.</strong></li>
+          <li><span>04</span><strong>Don&apos;t quit on January 2.</strong></li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         THE 2027 PACT — INTERACTIVE "DAY 1 · #NYNM" POSTER
          ================================================================= -->
     <section class="pact-section" id="pact">
       <div class="pact-header">
-        <h2>Lock in your<br /><i>2027 standards.</i></h2>
-        <p>Click the rules you refuse to break. Cross out what stays in 2026. Export a clean 4:5 poster for X or Telegram.</p>
+        <h2>Start <i>Day 1.</i></h2>
+        <p>Pick your rules. Export your #NYNM poster.</p>
       </div>
 
       <div class="pact-layout">
@@ -167,14 +178,14 @@
           </div>
 
           <div class="add-rule-row">
-            <input type="text" id="customGoalInput" maxlength="46" placeholder="Add your own 2027 standard and press Enter..." autocomplete="off" />
-            <button type="button" class="cta-editorial" id="addGoalBtn">+ Add</button>
+            <input type="text" id="customGoalInput" maxlength="46" placeholder="Add your own rule..." autocomplete="off" />
+            <button type="button" class="cta-editorial add-btn" id="addGoalBtn">+ Add</button>
           </div>
 
           <div class="pact-actions">
-            <button type="button" class="cta-wipe" id="commitLockBtn" data-cursor="LOCK"><span>Sign my 2027 pact</span><i>✓</i></button>
-            <button type="button" class="cta-editorial" id="downloadPactBtn">Download 4:5 PNG</button>
-            <a href="#" class="cta-editorial" id="sharePactBtn" target="_blank" rel="noopener noreferrer">Post to X ↗</a>
+            <button type="button" class="cta-pill" id="commitLockBtn"><span>Sign Day 1</span><i>✓</i></button>
+            <button type="button" class="cta-plain" id="downloadPactBtn">Download 4:5 PNG</button>
+            <a href="#" class="cta-plain" id="sharePactBtn" target="_blank" rel="noopener noreferrer">Post #NYNM on X ↗</a>
           </div>
         </div>
 
@@ -197,14 +208,15 @@
     <section class="archive-section" id="archive">
       <div class="archive-top">
         <div>
-          <h2>The Meme &amp;<br /><i>Art Archive.</i></h2>
+          <h2>The <i>Archive.</i></h2>
         </div>
         <div class="archive-right-meta">
-          <p>Free hand-inked posters, noir memes, PFPs, and X headers. Download anything or stamp your own inside the studio.</p>
-          <button type="button" class="cta-wipe" id="openMemeStudioBtn" data-cursor="MAKE"><span>Open Meme Studio</span><i>↗</i></button>
+          <p>Posters, art, and PFPs. Free to use.</p>
+          <button type="button" class="cta-pill" id="openMemeStudioBtn"><span>Open Meme Studio</span><i>↗</i></button>
         </div>
       </div>
 
+      <p class="reel-hint">Scroll or swipe &rarr;</p>
       <div class="reel-container" id="reelContainer">
         <div class="reel-strip" id="reelTrack">
           <!-- Populated by js/app.js -->
@@ -216,33 +228,6 @@
          CLOSING — PURE MOVEMENT FINALE (ZERO CRYPTO CLUTTER)
          ================================================================= -->
     <section class="closing" id="community">
-      <div class="closing-game-line is-two-maps" id="play">
-        <div class="game-line-head">
-          <span>Playable now · Choose your stage</span>
-          <p>PURGE 2026 — hand-inked 3D graphic-novel FPS. Pick a map and drop straight in.</p>
-        </div>
-        <div class="site-map-grid">
-          <a href="doom/index.html?map=alley" class="site-map-card" data-cursor="PLAY">
-            <div class="site-map-thumb">
-              <img src="doom/ink/preview_alley.jpg?v=6" alt="Map 01: 3:00 AM Ink Alley" loading="lazy" />
-            </div>
-            <div class="site-map-meta">
-              <small>01 · CLOSE QUARTERS · CRIMSON ACCENT</small>
-              <strong>3:00 AM Ink Alley <i>→</i></strong>
-            </div>
-          </a>
-          <a href="doom/index.html?map=avenue" class="site-map-card" data-cursor="PLAY">
-            <div class="site-map-thumb">
-              <img src="doom/ink/preview_avenue.jpg?v=6" alt="Map 02: Midnight Fireworks Avenue" loading="lazy" />
-            </div>
-            <div class="site-map-meta">
-              <small>02 · WIDE BOULEVARD · BOSS ARENA</small>
-              <strong>Midnight Fireworks Avenue <i>→</i></strong>
-            </div>
-          </a>
-        </div>
-      </div>
-
       <div class="closing-main">
         <h2 class="closing-display">Start <i>over.</i></h2>
         <div class="closing-links">
@@ -255,13 +240,16 @@
           <button type="button" class="big-link" id="openMemeStudioFooterBtn" data-cursor="LAB">
             <span>Make a NYNM Meme</span><i>→</i>
           </button>
+          <a href="doom/index.html" class="big-link" data-cursor="PLAY">
+            <span>Play the 2027 Game</span><i>↗</i>
+          </a>
         </div>
       </div>
 
       <footer class="colophon">
-        <span>New Year, New Me. ($NYNM)</span>
-        <a href="https://crow.meme/crowfund" target="_blank" rel="noopener noreferrer" class="link-line">Crowfund · @LegendOfCrows ↗</a>
-        <span>Leave 2026 behind</span>
+        <span>New Year, New Me. (#NYNM)</span>
+        <span>January 1, 2027 &middot; $NYNM</span>
+        <button type="button" class="link-line tb-btn-link" id="soundToggle" aria-pressed="false">Sound off</button>
       </footer>
     </section>
   </main>
@@ -294,7 +282,7 @@
             <button type="button" class="aspect-btn" data-meme-aspect="1:1">1:1 PFP</button>
             <label><input type="checkbox" id="toggleHeader" checked /> Header</label>
             <label><input type="checkbox" id="toggleNoir" checked /> Noir B&amp;W</label>
-            <label><input type="checkbox" id="toggleHat" checked /> Party Hat</label>
+            <label><input type="checkbox" id="toggleHat" /> Party Hat</label>
           </div>
 
           <input type="text" id="memeHeaderText" class="modal-input" value="NEW YEAR, NEW ME." maxlength="36" />
@@ -309,7 +297,7 @@
           </div>
 
           <div class="modal-two" style="margin-top:6px;">
-            <button type="button" class="cta-wipe" id="downloadMemeBtn"><span>Download PNG</span><i>↓</i></button>
+            <button type="button" class="cta-wipe" id="downloadMemeBtn" style="justify-content:center;"><span>Download PNG</span><i>↓</i></button>
             <button type="button" class="cta-editorial" id="copyMemeBtn" style="justify-content:center;">Copy image</button>
           </div>
         </div>
@@ -339,9 +327,9 @@
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.20/dist/lenis.min.js"></script>
 
-  <script src="js/sound.js"></script>
-  <script src="js/pact.js"></script>
-  <script src="js/studio.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/sound.js?v=4"></script>
+  <script src="js/pact.js?v=4"></script>
+  <script src="js/studio.js?v=4"></script>
+  <script src="js/app.js?v=4"></script>
 </body>
 </html>

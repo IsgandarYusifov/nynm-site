@@ -11,12 +11,12 @@
 
   const ctx = canvas.getContext('2d');
   const TEMPLATES = [
-    'assets/04_taking_out_bad_habits.jpg',
-    'assets/13_wojak_mirror_reset.jpg',
-    'assets/15_bloomer_sunrise_walk.jpg',
-    'assets/16_bloomer_open_door.jpg',
-    'assets/02_midnight_window_manifesto.jpg',
-    'assets/102_wojak_nynm_pfp_emblem.jpg'
+    'assets/152_hero_5am_gym.jpg',
+    'assets/151_hero_cult_gathering.jpg',
+    'assets/153_hero_snowy_bridge.jpg',
+    'assets/154_hero_cliff_ocean.jpg',
+    'assets/139_ht_first_sunrise_train.jpg',
+    'assets/141_ht_imax_monument_clock.jpg'
   ];
 
   const strip = document.getElementById('memeTemplateStrip');
@@ -36,8 +36,8 @@
   const st = {
     img: new Image(),
     hat: { x: 0.5, y: 0.28, s: 1.0, r: 0 },
-    l1: { x: 0.28, y: 0.36 },
-    l2: { x: 0.72, y: 0.75 },
+    l1: { x: 0.30, y: 0.44 },
+    l2: { x: 0.30, y: 0.56 },
     drag: null,
     ox: 0,
     oy: 0

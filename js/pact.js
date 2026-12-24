@@ -110,10 +110,10 @@
     ctx.strokeRect(36, 36, W - 72, H - 72);
 
     // Top Header Row
-    ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.font = '500 18px "DM Sans", sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.58)';
+    ctx.font = '600 18px "DM Sans", sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('2027 Reset Pact', 72, 92);
+    ctx.fillText('DAY 1  ·  #NYNM', 72, 92);
     ctx.textAlign = 'right';
     ctx.fillText(`No. ${serial}`, W - 72, 92);
 
@@ -141,24 +141,31 @@
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(72, 338, W - 144, 2);
 
-    // Identity + Strikethrough 2026 Weight
+    // Identity + Strikethrough 2026 Weight (smart fit & zero collision)
+    function fitText(str, maxW) {
+      let s = str;
+      if (ctx.measureText(s).width <= maxW) return s;
+      while (s.length > 2 && ctx.measureText(s + '…').width > maxW) s = s.slice(0, -1);
+      return s.trimEnd() + '…';
+    }
+
     const handle = handleEl.value.trim() || 'Anonymous';
     const dropped = droppedEl.value.trim() || 'Excuses and hesitation';
 
-    ctx.fillStyle = 'rgba(255,255,255,0.48)';
+    ctx.fillStyle = 'rgba(255,255,255,0.52)';
     ctx.font = '500 16px "DM Sans", sans-serif';
     ctx.fillText('Signed by', 72, 384);
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 30px "Archivo", sans-serif';
-    ctx.fillText(handle.slice(0, 24), 72, 422);
+    ctx.font = '800 28px "Archivo", sans-serif';
+    ctx.fillText(fitText(handle, 340), 72, 422);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(255,255,255,0.48)';
+    ctx.fillStyle = 'rgba(255,255,255,0.52)';
     ctx.font = '500 16px "DM Sans", sans-serif';
     ctx.fillText('Left in 2026', W - 72, 384);
-    ctx.fillStyle = 'rgba(255,255,255,0.62)';
-    ctx.font = '700 24px "DM Sans", sans-serif';
-    const dTxt = dropped.slice(0, 26);
+    ctx.fillStyle = 'rgba(255,255,255,0.68)';
+    ctx.font = '700 23px "DM Sans", sans-serif';
+    const dTxt = fitText(dropped, 370);
     const dW = ctx.measureText(dTxt).width;
     ctx.fillText(dTxt, W - 72, 420);
     ctx.strokeStyle = '#ffffff';
@@ -168,19 +175,25 @@
     ctx.lineTo(W - 66, 412);
     ctx.stroke();
 
-    // Standards List
+    // Standards List (auto-shrink font + clean ellipsis so nothing clips mid-word)
     ctx.textAlign = 'left';
     let y = 502;
     activeRules().forEach((item, idx) => {
-      ctx.fillStyle = 'rgba(255,255,255,0.38)';
+      ctx.fillStyle = 'rgba(255,255,255,0.44)';
       ctx.font = '700 16px "Archivo", sans-serif';
       ctx.fillText(`0${idx + 1}`, 72, y);
 
+      const maxRuleW = W - 200;
+      let fs = 32;
+      ctx.font = `800 ${fs}px "Archivo", sans-serif`;
+      while (fs > 21 && ctx.measureText(item.text).width > maxRuleW) {
+        fs -= 2;
+        ctx.font = `800 ${fs}px "Archivo", sans-serif`;
+      }
       ctx.fillStyle = '#ffffff';
-      ctx.font = '800 32px "Archivo", sans-serif';
-      ctx.fillText(item.text.slice(0, 38), 124, y + 2);
+      ctx.fillText(fitText(item.text, maxRuleW), 124, y + 2);
 
-      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(72, y + 24); ctx.lineTo(W - 72, y + 24); ctx.stroke();
       y += 74;
@@ -206,14 +219,14 @@
     ctx.fillText('New Year, New Me.', 72, H - 62);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.fillStyle = 'rgba(255,255,255,0.68)';
     ctx.font = '500 17px "DM Sans", sans-serif';
-    ctx.fillText('@newyearnewmeX_ · $NYNM', W - 72, H - 62);
+    ctx.fillText('#NYNM · @newyearnewmeX_', W - 72, H - 62);
   }
 
   function updateShare() {
     const dropped = droppedEl.value.trim() || 'old excuses';
-    const text = `just locked in my 2027 standards.\n\nleaving ${dropped.toLowerCase()} in 2026.\n\nnew year, new me. @newyearnewmeX_`;
+    const text = `Day 1 starts January 1.\n\nleaving ${dropped.toLowerCase()} in 2026.\n\n#NYNM @newyearnewmeX_`;
     if (shareBtn) shareBtn.href = `https://x.com/intent/tweet?text=${encodeURIComponent(text)}`;
   }
 
